@@ -1,0 +1,105 @@
+// 予約帖。台帳は SQLite に残り、画面はリクエストのたびに描く。
+
+import * as child from "std/child-process"
+import * as clock from "std/clock"
+import * as console from "std/console"
+import * as effects from "std/effect"
+import * as fs from "std/fs"
+import * as ints from "std/int"
+import * as path from "std/path"
+import * as process from "std/process"
+import * as server from "std/http/server"
+import * as sqlite from "sqlite"
+import * as civil from "std/time"
+import * as serve from "self/http/serve"
+import * as store from "self/db/store"
+import * as today from "self/http/today"
+
+effect fn readEnv name: String -> Maybe<String>
+  with process: process.Process
+  fails String =
+  process.environment name |> effects.mapError (\error: process.ProcessError -> show error)
+
+effect fn chosenPort -> Int
+  with process: process.Process
+  fails Never = do {
+  result <- effects.attempt (readEnv "YOYAKU_PORT")
+  match result {
+    Right (Just text) ->
+      match ints.parse text {
+        Right port ->
+          if port > 0 && port < 65536 then effects.succeed port else effects.succeed 43123
+        Left _ -> effects.succeed 43123
+      }
+    _ -> effects.succeed 43123
+  }
+}
+
+effect fn chosenDb -> String
+  with process: process.Process
+  fails Never = do {
+  result <- effects.attempt (readEnv "YOYAKU_DB")
+  match result {
+    Right (Just text) ->
+      if text == "" then effects.succeed "data/yoyaku.sqlite" else effects.succeed text
+    _ -> effects.succeed "data/yoyaku.sqlite"
+  }
+}
+
+effect fn ensureParent file: String -> Unit
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  parsed <- effects.fromEither (path.parse file)
+    |> effects.mapError (\error: path.PathError -> "データベースのパスを解釈できません")
+  match path.parent parsed {
+    Nothing -> do {
+      _ <- fs.exists parsed |> effects.mapError (\error: fs.FileSystemError -> "データベースの場所を確認できません")
+      effects.succeed ()
+    }
+    Just directory ->
+      fs.createDirectories directory
+        |> effects.mapError (\error: fs.FileSystemError -> "データベースのフォルダを作れません")
+  }
+}
+
+effect fn keepAlive database: sqlite.Database -> handle: server.HttpServerHandle -> Unit
+  with clock: clock.Clock
+  fails Never =
+  match civil.hours 12 {
+    Left _ -> keepAlive database handle
+    Right duration -> do {
+      _ <- clock.sleep duration
+      keepAlive database handle
+    }
+  }
+
+pub effect fn main -> Unit
+  with
+    sqlite: sqlite.Sqlite,
+    console: Console,
+    fileSystem: fs.FileSystem,
+    process: process.Process,
+    childProcesses: child.ChildProcesses,
+    httpServer: server.HttpServer,
+    clock: clock.Clock
+  fails String = do {
+  port <- chosenPort ()
+  dbPath <- chosenDb ()
+  _ <- ensureParent dbPath
+  database <- sqlite.openFile (sqlite.FileConfig {
+    filename: dbPath,
+    readOnly: False,
+    create: True,
+    busyTimeoutMillis: 5000
+  }) |> effects.mapError (\error: sqlite.Error -> show error)
+  stamp <- today.stamped ()
+  _ <- store.prepare database stamp
+  _ <- console.println ("予約帖  http://127.0.0.1:" + ints.format port)
+    |> effects.mapError (\error: ConsoleError -> "起動メッセージを出せません")
+  handle <- server.listen {
+    hostname: "0.0.0.0",
+    port: port,
+    handler: serve.handle database
+  } |> effects.mapError server.errorMessage
+  keepAlive database handle
+}

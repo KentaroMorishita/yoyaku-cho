@@ -1,0 +1,260 @@
+// 画面の共通部品。属性の組み立てに失敗したら、その場で Either に残す。
+
+import * as arrays from "std/array"
+import * as html from "std/web/html"
+import * as ints from "std/int"
+import * as status from "self/domain/status"
+import * as time from "self/domain/time"
+
+pub type Place =
+  | Book
+  | Composer
+
+fn step
+  acc: Either<html.HtmlBuildError, Array<html.Html<Unit>>>
+  -> item: Either<html.HtmlBuildError, html.Html<Unit>>
+  -> Either<html.HtmlBuildError, Array<html.Html<Unit>>> =
+  match acc {
+    Left error -> Left error
+    Right list ->
+      match item {
+        Left error -> Left error
+        Right node -> Right (arrays.append [node] list)
+      }
+  }
+
+pub fn collect
+  nodes: Array<Either<html.HtmlBuildError, html.Html<Unit>>>
+  -> Either<html.HtmlBuildError, Array<html.Html<Unit>>> =
+  reduce (Right []) step nodes
+
+pub fn link className: String -> href: String -> label: String -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  target <- html.parseWebUrl href
+  Right (html.a { class: className, href: target, children: label })
+}
+
+pub fn navLink href: String -> label: String -> current: Bool -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let className = if current then "nav-link is-current" else "nav-link"
+  do {
+    target <- html.parseWebUrl href
+    marker <- html.attribute "aria-current" "page"
+    if current then
+      Right (html.a { class: className, href: target, attributes: [marker], children: label })
+    else
+      Right (html.a { class: className, href: target, children: label })
+  }
+}
+
+pub fn postForm
+  className: String
+  -> action: String
+  -> children: Array<html.Html<Unit>>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  method <- html.attribute "method" "post"
+  target <- html.attribute "action" action
+  flag <- html.attribute "novalidate" "novalidate"
+  Right (html.form { class: className, attributes: [method, target, flag], children: children })
+}
+
+pub fn getForm
+  className: String
+  -> action: String
+  -> children: Array<html.Html<Unit>>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  method <- html.attribute "method" "get"
+  target <- html.attribute "action" action
+  Right (html.form { class: className, attributes: [method, target], children: children })
+}
+
+pub fn submit className: String -> label: String -> html.Html<Unit> =
+  html.button { buttonType: "submit", class: className, children: label }
+
+pub fn command className: String -> name: String -> value: String -> label: String -> html.Html<Unit> =
+  html.button { buttonType: "submit", class: className, name: name, value: value, children: label }
+
+pub fn hidden name: String -> value: String -> html.Html<Unit> =
+  html.input { inputType: "hidden", name: name, value: value }
+
+pub fn badge bookingStatus: status.Status -> html.Html<Unit> =
+  html.span { class: "badge " + status.key bookingStatus, children: status.label bookingStatus }
+
+fn invalid message: Maybe<String> -> Bool =
+  match message {
+    Just _ -> True
+    Nothing -> False
+  }
+
+fn isBook place: Place -> Bool =
+  match place {
+    Book -> True
+    Composer -> False
+  }
+
+pub fn meter seats: Int -> html.Html<Unit> = {
+  let ratio = seats * 100 / time.capacity ()
+  let clamped = if ratio > 100 then 100 else if ratio < 0 then 0 else ratio
+  let stepped = clamped / 5 * 5
+  let tone = if stepped >= 80 then " is-high" else ""
+  html.span {
+    class: "meter",
+    children: html.span { class: "meter-fill w-" + ints.format stepped + tone, children: "" }
+  }
+}
+
+fn fieldShell
+  id: String
+  -> label: String
+  -> control: html.Html<Unit>
+  -> hint: String
+  -> message: Maybe<String>
+  -> html.Html<Unit> =
+  match message {
+    Nothing -> html.div { class: "field", children: [
+      html.label { class: "label", htmlFor: id, children: label },
+      control,
+      html.p { class: "hint", children: hint }
+    ]}
+    Just text -> html.div { class: "field", children: [
+      html.label { class: "label", htmlFor: id, children: label },
+      control,
+      html.p { class: "field-error", children: text },
+      html.p { class: "hint", children: hint }
+    ]}
+  }
+
+pub fn textField
+  id: String
+  -> name: String
+  -> label: String
+  -> value: String
+  -> hint: String
+  -> message: Maybe<String>
+  -> kind: String
+  -> complete: String
+  -> focus: Bool
+  -> limit: String
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let bad = invalid message
+  let className = if bad then "control is-invalid" else "control"
+  do {
+    maxAttr <- html.attribute "maxlength" limit
+    invalidAttr <- html.attribute "aria-invalid" (if bad then "true" else "false")
+    Right (fieldShell id label (html.input {
+      id: id,
+      name: name,
+      class: className,
+      inputType: kind,
+      value: value,
+      autoComplete: complete,
+      autoFocus: focus,
+      attributes: [maxAttr, invalidAttr]
+    }) hint message)
+  }
+}
+
+pub fn dateField
+  id: String
+  -> name: String
+  -> label: String
+  -> value: String
+  -> hint: String
+  -> message: Maybe<String>
+  -> minimum: String
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let bad = invalid message
+  let className = if bad then "control is-invalid" else "control"
+  do {
+    invalidAttr <- html.attribute "aria-invalid" (if bad then "true" else "false")
+    Right (fieldShell id label (html.input {
+      id: id,
+      name: name,
+      class: className,
+      inputType: "date",
+      value: value,
+      min: minimum,
+      attributes: [invalidAttr]
+    }) hint message)
+  }
+}
+
+pub fn noteField
+  value: String
+  -> hint: String
+  -> message: Maybe<String>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let bad = invalid message
+  let className = if bad then "control is-invalid" else "control"
+  do {
+    maxAttr <- html.attribute "maxlength" "200"
+    invalidAttr <- html.attribute "aria-invalid" (if bad then "true" else "false")
+    Right (fieldShell "note" "申し送り" (html.textarea {
+      id: "note",
+      name: "note",
+      class: className,
+      rows: 4,
+      value: value,
+      attributes: [maxAttr, invalidAttr]
+    }) hint message)
+  }
+}
+
+fn skipLink -> html.Html<Unit> =
+  match html.parseWebUrl "#main" {
+    Right target -> html.a { class: "skip", href: target, children: "本文へ" }
+    Left _ -> html.span { hidden: True, children: "" }
+  }
+
+fn rail
+  home: html.WebUrl
+  -> ledger: html.Html<Unit>
+  -> create: html.Html<Unit>
+  -> today: String
+  -> html.Html<Unit> =
+  html.aside { class: "rail", children: [
+    html.a { class: "brand", href: home, children: [
+      html.span { class: "mark", children: "予約帖" },
+      html.span { class: "mark-sub", children: "予約管理" }
+    ]},
+    html.nav { class: "nav", ariaLabel: "主要", children: [ledger, create] },
+    html.div { class: "venue", children: [
+      html.strong { children: time.venue () },
+      html.p { children: ints.format (time.capacity ()) + "席" },
+      html.p { children: "昼 11:30–15:00" },
+      html.p { children: "夜 17:30–22:00" },
+      html.p { class: "today-line", children: "本日 " + time.dayHeading today today }
+    ]}
+  ]}
+
+pub fn document
+  place: Place
+  -> today: String
+  -> title: String
+  -> main: Array<html.Html<Unit>>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let book = isBook place
+  let composer = isBook place == False
+  do {
+    css <- html.parseWebUrl "/assets/app.css"
+    icon <- html.parseWebUrl "/assets/favicon.svg"
+    home <- html.parseWebUrl "/"
+    ledger <- navLink "/" "台帳" book
+    create <- navLink "/reservations/new" "新しい予約" composer
+    Right (html.html { lang: "ja", children: [
+      html.head { children: [
+        html.meta { charSet: "utf-8" },
+        html.meta { name: "viewport", content: "width=device-width, initial-scale=1" },
+        html.meta { name: "description", content: "食堂 ほりかわの予約台帳" },
+        html.title { children: title },
+        html.link { rel: "stylesheet", href: css },
+        html.link { rel: "icon", href: icon }
+      ]},
+      html.body { children: [
+        skipLink (),
+        html.div { class: "app", children: [
+          rail home ledger create today,
+          html.div { class: "main-wrap", children: html.main { id: "main", class: "main", children: main } }
+        ]}
+      ]}
+    ]})
+  }
+}

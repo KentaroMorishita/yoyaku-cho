@@ -1,0 +1,232 @@
+// SQLite への読み書き。定員の判定はドメイン側で行い、ここは行の保存だけを担う。
+
+import * as arrays from "std/array"
+import * as bytes from "std/bytes"
+import * as effects from "std/effect"
+import * as fs from "std/fs"
+import * as path from "std/path"
+import * as sqlite from "sqlite"
+import * as text from "std/text"
+import * as booking from "self/domain/booking"
+import * as status from "self/domain/status"
+
+struct Raw {
+  id: Int,
+  guestName: String,
+  phone: String,
+  partySize: Int,
+  visitDate: String,
+  startMinute: Int,
+  durationMinute: Int,
+  note: String,
+  status: String,
+  createdAt: String,
+}
+
+fn raw
+  id: Int
+  -> guestName: String
+  -> phone: String
+  -> partySize: Int
+  -> visitDate: String
+  -> startMinute: Int
+  -> durationMinute: Int
+  -> note: String
+  -> statusText: String
+  -> createdAt: String
+  -> Raw =
+  Raw {
+    id: id,
+    guestName: guestName,
+    phone: phone,
+    partySize: partySize,
+    visitDate: visitDate,
+    startMinute: startMinute,
+    durationMinute: durationMinute,
+    note: note,
+    status: statusText,
+    createdAt: createdAt,
+  }
+
+fn rawDecoder -> sqlite.Decoder<Raw> =
+  raw
+  <$> sqlite.int "id"
+  <*> sqlite.string "guest_name"
+  <*> sqlite.string "phone"
+  <*> sqlite.int "party_size"
+  <*> sqlite.string "visit_date"
+  <*> sqlite.int "start_minute"
+  <*> sqlite.int "duration_minute"
+  <*> sqlite.string "note"
+  <*> sqlite.string "status"
+  <*> sqlite.string "created_at"
+
+fn statement sql: String -> values: Array<sqlite.Value> -> sqlite.Statement =
+  sqlite.Statement { sql: sql, values: values }
+
+fn sqlStatements script: String -> Array<String> =
+  arrays.filter (\part: String -> part != "") (map text.trim (text.split ";" script))
+
+fn interpret raw: Raw -> Either<String, booking.Reservation> =
+  match status.parse raw.status {
+    Nothing -> Left ("台帳に未知の状態があります: " + raw.status)
+    Just parsed -> Right (booking.Reservation {
+      id: raw.id,
+      guestName: raw.guestName,
+      phone: raw.phone,
+      partySize: raw.partySize,
+      visitDate: raw.visitDate,
+      startMinute: raw.startMinute,
+      durationMinute: raw.durationMinute,
+      note: raw.note,
+      status: parsed,
+      createdAt: raw.createdAt,
+    })
+  }
+
+fn step
+  acc: Either<String, Array<booking.Reservation>>
+  -> raw: Raw
+  -> Either<String, Array<booking.Reservation>> =
+  match acc {
+    Left error -> Left error
+    Right list ->
+      match interpret raw {
+        Left error -> Left error
+        Right row -> Right (arrays.append [row] list)
+      }
+  }
+
+fn interpretAll rows: Array<Raw> -> Either<String, Array<booking.Reservation>> =
+  reduce (Right []) step rows
+
+effect fn readText relative: String -> String
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  parsed <- match path.parse relative {
+    Left _ -> effects.fail "ファイルのパスを解釈できません"
+    Right value -> effects.succeed value
+  }
+  fs.readTextUtf8 parsed |> effects.mapError (\error: fs.FileTextError -> "ファイルを読めません")
+}
+
+pub effect fn ping database: sqlite.Database -> Unit
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  _ <- sqlite.query database (statement "select 1 as version" []) (sqlite.int "version")
+    |> effects.mapError (\error: sqlite.Error -> show error)
+  effects.succeed ()
+}
+
+effect fn runStatements database: sqlite.Database -> statements: Array<String> -> Unit
+  with sqlite: sqlite.Sqlite
+  fails String =
+  match statements[0] {
+    Nothing -> ping database
+    Just sqlText -> do {
+      _ <- sqlite.execute database (statement sqlText [])
+        |> effects.mapError (\error: sqlite.Error -> show error)
+      runStatements database (arrays.drop 1 statements)
+    }
+  }
+
+pub effect fn prepare database: sqlite.Database -> stamp: String -> Unit
+  with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem
+  fails String = do {
+  schema <- readText "db/migrations/001_init.sql"
+  seed <- readText "db/seed.sql"
+  _ <- runStatements database (sqlStatements schema)
+  found <- sqlite.query database (statement "select version as version from schema_migrations where version = ?" [sqlite.intValue 1]) (sqlite.int "version")
+    |> effects.mapError (\error: sqlite.Error -> show error)
+  match found.rows[0] {
+    Just _ -> ping database
+    Nothing -> do {
+      _ <- sqlite.execute database (statement "insert into schema_migrations (version, applied_at) values (?, ?)" [sqlite.intValue 1, sqlite.textValue stamp])
+        |> effects.mapError (\error: sqlite.Error -> show error)
+      runStatements database (sqlStatements seed)
+    }
+  }
+}
+
+fn selectSql -> String =
+  "select id, guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, status, created_at from reservations"
+
+pub effect fn all database: sqlite.Database -> Array<booking.Reservation>
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  result <- sqlite.query database (statement (selectSql ()) []) (rawDecoder ())
+    |> effects.mapError (\error: sqlite.Error -> show error)
+  match interpretAll result.rows {
+    Left error -> effects.fail error
+    Right rows -> effects.succeed rows
+  }
+}
+
+pub effect fn insert database: sqlite.Database -> proposal: booking.Proposal -> createdAt: String -> Int
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  written <- sqlite.execute database (statement
+    "insert into reservations (guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    [
+      sqlite.textValue proposal.guestName,
+      sqlite.textValue proposal.phone,
+      sqlite.intValue proposal.partySize,
+      sqlite.textValue proposal.visitDate,
+      sqlite.intValue proposal.startMinute,
+      sqlite.intValue proposal.durationMinute,
+      sqlite.textValue proposal.note,
+      sqlite.textValue (status.key proposal.status),
+      sqlite.textValue createdAt
+    ]
+  ) |> effects.mapError (\error: sqlite.Error -> show error)
+  effects.succeed written.lastInsertRowId
+}
+
+pub effect fn update database: sqlite.Database -> id: Int -> proposal: booking.Proposal -> Int
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  written <- sqlite.execute database (statement
+    "update reservations set guest_name = ?, phone = ?, party_size = ?, visit_date = ?, start_minute = ?, duration_minute = ?, note = ? where id = ?"
+    [
+      sqlite.textValue proposal.guestName,
+      sqlite.textValue proposal.phone,
+      sqlite.intValue proposal.partySize,
+      sqlite.textValue proposal.visitDate,
+      sqlite.intValue proposal.startMinute,
+      sqlite.intValue proposal.durationMinute,
+      sqlite.textValue proposal.note,
+      sqlite.intValue id
+    ]
+  ) |> effects.mapError (\error: sqlite.Error -> show error)
+  effects.succeed written.changes
+}
+
+pub effect fn setStatus database: sqlite.Database -> id: Int -> bookingStatus: status.Status -> Int
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  written <- sqlite.execute database (statement
+    "update reservations set status = ? where id = ?"
+    [sqlite.textValue (status.key bookingStatus), sqlite.intValue id]
+  ) |> effects.mapError (\error: sqlite.Error -> show error)
+  effects.succeed written.changes
+}
+
+pub effect fn remove database: sqlite.Database -> id: Int -> Int
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  written <- sqlite.execute database (statement
+    "delete from reservations where id = ?"
+    [sqlite.intValue id]
+  ) |> effects.mapError (\error: sqlite.Error -> show error)
+  effects.succeed written.changes
+}
+
+pub effect fn readBytes relative: String -> bytes.Bytes
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  parsed <- match path.parse relative {
+    Left _ -> effects.fail "ファイルのパスを解釈できません"
+    Right value -> effects.succeed value
+  }
+  fs.readBytes parsed |> effects.mapError (\error: fs.FileSystemError -> "ファイルを読めません")
+}

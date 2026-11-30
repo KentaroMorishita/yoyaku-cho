@@ -1,0 +1,369 @@
+// 予約の妥当性。項目の不備は Validation で集め、
+// 席の重なりは揃った予約に対して Either で判定する。
+
+import * as arrays from "std/array"
+import * as ints from "std/int"
+import * as lists from "std/list"
+import * as maps from "std/map"
+import * as nel from "std/non-empty-list"
+import * as text from "std/text"
+import * as validation from "std/validation"
+import * as status from "self/domain/status"
+import * as time from "self/domain/time"
+
+pub struct Reservation {
+  pub id: Int,
+  pub guestName: String,
+  pub phone: String,
+  pub partySize: Int,
+  pub visitDate: String,
+  pub startMinute: Int,
+  pub durationMinute: Int,
+  pub note: String,
+  pub status: status.Status,
+  pub createdAt: String,
+}
+
+pub struct Draft {
+  pub guestName: String,
+  pub phone: String,
+  pub partySize: String,
+  pub visitDate: String,
+  pub slot: String,
+  pub note: String,
+  pub initial: String,
+}
+
+pub struct Proposal {
+  pub guestName: String,
+  pub phone: String,
+  pub partySize: Int,
+  pub visitDate: String,
+  pub startMinute: Int,
+  pub durationMinute: Int,
+  pub note: String,
+  pub status: status.Status,
+}
+
+pub type BookingError deriving Eq, Show =
+  | NameRequired
+  | NameTooLong
+  | PhoneRequired
+  | PhoneInvalid
+  | PartySizeInvalid
+  | DateInvalid
+  | DateInPast
+  | TimeInvalid
+  | NoteTooLong
+  | InitialInvalid
+  | OverCapacity (Int, Int, Int)
+  | NotFound
+  | EditForbidden status.Status
+
+pub fn blankDraft today: String -> Draft = Draft {
+  guestName: "",
+  phone: "",
+  partySize: "",
+  visitDate: today,
+  slot: "",
+  note: "",
+  initial: "provisional",
+}
+
+pub fn draftFrom row: Reservation -> Draft = Draft {
+  guestName: row.guestName,
+  phone: row.phone,
+  partySize: ints.format row.partySize,
+  visitDate: row.visitDate,
+  slot: time.slotKey row.startMinute,
+  note: row.note,
+  initial: status.key row.status,
+}
+
+pub fn draftFromFields entries: Array<(String, String)> -> Draft = Draft {
+  guestName: text.trim (field "guest_name" entries),
+  phone: text.trim (field "phone" entries),
+  partySize: text.trim (field "party_size" entries),
+  visitDate: text.trim (field "visit_date" entries),
+  slot: text.trim (field "slot" entries),
+  note: text.trim (field "note" entries),
+  initial: text.trim (field "initial" entries),
+}
+
+fn field name: String -> entries: Array<(String, String)> -> String =
+  match arrays.find (\pair: (String, String) ->
+    match pair {
+      (key, _) -> key == name
+    }
+  ) entries {
+    Just (_, value) -> value
+    Nothing -> ""
+  }
+
+pub fn errorField error: BookingError -> String =
+  match error {
+    NameRequired -> "guest_name"
+    NameTooLong -> "guest_name"
+    PhoneRequired -> "phone"
+    PhoneInvalid -> "phone"
+    PartySizeInvalid -> "party_size"
+    DateInvalid -> "visit_date"
+    DateInPast -> "visit_date"
+    TimeInvalid -> "slot"
+    NoteTooLong -> "note"
+    InitialInvalid -> "initial"
+    OverCapacity (_, _, _) -> "slot"
+    NotFound -> ""
+    EditForbidden _ -> ""
+  }
+
+pub fn errorMessage error: BookingError -> String =
+  match error {
+    NameRequired -> "お名前を入力してください。"
+    NameTooLong -> "お名前は40文字までです。"
+    PhoneRequired -> "電話番号を入力してください。"
+    PhoneInvalid -> "電話番号は、数字が10桁から13桁になるようにしてください。"
+    PartySizeInvalid -> "人数は1名から8名までです。"
+    DateInvalid -> "来店日を選んでください。"
+    DateInPast -> "過去の日付には入れられません。"
+    TimeInvalid -> "時間を選んでください。"
+    NoteTooLong -> "申し送りは200文字までです。"
+    InitialInvalid -> "受付は仮予約か確定を選んでください。"
+    OverCapacity (used, requested, capacity) ->
+      "この時間はすでに" + ints.format used + "席埋まっています。残席は" +
+      ints.format (capacity - used) + "席なので、" + ints.format requested + "名は入れません。"
+    NotFound -> "その予約は見つかりません。"
+    EditForbidden current -> status.label current + "の予約は、内容を変更できません。"
+  }
+
+fn isDigit scalar: String -> Bool =
+  scalar == "0" || scalar == "1" || scalar == "2" || scalar == "3" || scalar == "4" ||
+  scalar == "5" || scalar == "6" || scalar == "7" || scalar == "8" || scalar == "9"
+
+fn phoneChar scalar: String -> Bool =
+  isDigit scalar || scalar == "-" || scalar == " " || scalar == "+" ||
+  scalar == "(" || scalar == ")"
+
+fn phoneOk value: String -> Bool = {
+  let scalars = text.split "" value
+  let digits = arrays.filter isDigit scalars
+  let illegal = arrays.filter (\scalar: String -> phoneChar scalar == False) scalars
+  arrays.length illegal == 0 && arrays.length digits >= 10 && arrays.length digits <= 13
+}
+
+fn checkName value: String -> validation.Validation<BookingError, String> = {
+  let name = text.trim value
+  if name == "" then validation.invalid NameRequired
+  else if text.lengthScalars name > 40 then validation.invalid NameTooLong
+  else validation.valid name
+}
+
+fn checkPhone value: String -> validation.Validation<BookingError, String> = {
+  let phone = text.trim value
+  if phone == "" then validation.invalid PhoneRequired
+  else if phoneOk phone then validation.valid phone
+  else validation.invalid PhoneInvalid
+}
+
+fn checkParty value: String -> validation.Validation<BookingError, Int> =
+  match ints.parse (text.trim value) {
+    Left _ -> validation.invalid PartySizeInvalid
+    Right size ->
+      if size >= 1 && size <= time.maxParty () then validation.valid size
+      else validation.invalid PartySizeInvalid
+  }
+
+fn checkDate value: String -> today: String -> validation.Validation<BookingError, String> =
+  match time.canonicalDate value {
+    Nothing -> validation.invalid DateInvalid
+    Just iso ->
+      if iso < today then validation.invalid DateInPast
+      else validation.valid iso
+  }
+
+fn checkSlot value: String -> validation.Validation<BookingError, time.Slot> =
+  match time.findSlot (text.trim value) {
+    Just slot -> validation.valid slot
+    Nothing -> validation.invalid TimeInvalid
+  }
+
+fn checkNote value: String -> validation.Validation<BookingError, String> = {
+  let note = text.trim value
+  if text.lengthScalars note > 200 then validation.invalid NoteTooLong
+  else validation.valid note
+}
+
+fn checkInitial value: String -> validation.Validation<BookingError, status.Status> =
+  match value {
+    "provisional" -> validation.valid status.Provisional
+    "confirmed" -> validation.valid status.Confirmed
+    _ -> validation.invalid InitialInvalid
+  }
+
+fn build
+  name: String
+  -> phone: String
+  -> party: Int
+  -> date: String
+  -> slot: time.Slot
+  -> note: String
+  -> bookingStatus: status.Status
+  -> Proposal =
+  Proposal {
+    guestName: name,
+    phone: phone,
+    partySize: party,
+    visitDate: date,
+    startMinute: slot.minute,
+    durationMinute: slot.duration,
+    note: note,
+    status: bookingStatus,
+  }
+
+fn fields draft: Draft -> today: String -> bookingStatus: validation.Validation<BookingError, status.Status>
+  -> validation.Validation<BookingError, Proposal> =
+  build
+  <$> checkName draft.guestName
+  <*> checkPhone draft.phone
+  <*> checkParty draft.partySize
+  <*> checkDate draft.visitDate today
+  <*> checkSlot draft.slot
+  <*> checkNote draft.note
+  <*> bookingStatus
+
+// 半開区間 [開始, 開始+滞在) で重なりを見る。終了ちょうどに始まる次の組は重ならない。
+pub fn overlaps
+  leftStart: Int
+  -> leftDuration: Int
+  -> rightStart: Int
+  -> rightDuration: Int
+  -> Bool =
+  leftStart < rightStart + rightDuration && rightStart < leftStart + leftDuration
+
+fn occupied acc: Int -> row: Reservation -> start: Int -> duration: Int -> exclude: Int -> Int =
+  if row.id != exclude &&
+    status.holds row.status &&
+    overlaps start duration row.startMinute row.durationMinute
+  then acc + row.partySize
+  else acc
+
+pub fn seatsUsed
+  date: String
+  -> start: Int
+  -> duration: Int
+  -> exclude: Int
+  -> rows: Array<Reservation>
+  -> Int = {
+  fn step acc: Int -> row: Reservation -> Int =
+    if row.visitDate == date then occupied acc row start duration exclude else acc
+  reduce 0 step rows
+}
+
+pub fn remaining
+  date: String
+  -> start: Int
+  -> duration: Int
+  -> exclude: Int
+  -> rows: Array<Reservation>
+  -> Int = {
+  let left = time.capacity () - seatsUsed date start duration exclude rows
+  if left < 0 then 0 else left
+}
+
+pub fn peakSeats date: String -> rows: Array<Reservation> -> Int = {
+  let active = arrays.filter (\row: Reservation ->
+    row.visitDate == date && status.holds row.status
+  ) rows
+  fn step acc: Int -> row: Reservation -> Int = {
+    let load = seatsUsed date row.startMinute 1 0 rows
+    if load > acc then load else acc
+  }
+  reduce 0 step active
+}
+
+pub fn partyCount date: String -> rows: Array<Reservation> -> Int =
+  arrays.length (arrays.filter (\row: Reservation ->
+    row.visitDate == date && status.holds row.status
+  ) rows)
+
+pub fn provisionalCount date: String -> rows: Array<Reservation> -> Int =
+  arrays.length (arrays.filter (\row: Reservation ->
+    row.visitDate == date && row.status == status.Provisional
+  ) rows)
+
+fn guard proposal: Proposal -> exclude: Int -> rows: Array<Reservation> -> Either<BookingError, Proposal> = {
+  let used = seatsUsed proposal.visitDate proposal.startMinute proposal.durationMinute exclude rows
+  if used + proposal.partySize > time.capacity () then
+    Left (OverCapacity (used, proposal.partySize, time.capacity ()))
+  else Right proposal
+}
+
+fn finish
+  checked: validation.Validation<BookingError, Proposal>
+  -> exclude: Int
+  -> rows: Array<Reservation>
+  -> Either<nel.NonEmptyList<BookingError>, Proposal> =
+  match validation.toEither checked {
+    Left errors -> Left errors
+    Right proposal ->
+      match guard proposal exclude rows {
+        Left error -> Left (nel.singleton error)
+        Right accepted -> Right accepted
+      }
+  }
+
+pub fn validateCreate
+  draft: Draft
+  -> today: String
+  -> exclude: Int
+  -> rows: Array<Reservation>
+  -> Either<nel.NonEmptyList<BookingError>, Proposal> =
+  finish (fields draft today (checkInitial draft.initial)) exclude rows
+
+pub fn validateUpdate
+  draft: Draft
+  -> current: status.Status
+  -> today: String
+  -> exclude: Int
+  -> rows: Array<Reservation>
+  -> Either<nel.NonEmptyList<BookingError>, Proposal> =
+  finish (fields draft today (validation.valid current)) exclude rows
+
+pub fn errorList result: Either<nel.NonEmptyList<BookingError>, Proposal> -> Array<BookingError> =
+  match result {
+    Left errors -> lists.toArray (nel.toList errors)
+    Right _ -> []
+  }
+
+pub fn findById id: Int -> rows: Array<Reservation> -> Maybe<Reservation> =
+  arrays.find (\row: Reservation -> row.id == id) rows
+
+fn pad4 value: Int -> String = {
+  let rendered = ints.format value
+  if value < 10 then "000" + rendered
+  else if value < 100 then "00" + rendered
+  else if value < 1000 then "0" + rendered
+  else rendered
+}
+
+fn sortKey row: Reservation -> String =
+  row.visitDate + "T" + pad4 row.startMinute
+
+pub fn matches q: String -> statusKey: String -> date: String -> row: Reservation -> Bool = {
+  let folded = text.caseFold q
+  let nameHit = text.contains folded (text.caseFold row.guestName)
+  let phoneHit = text.contains folded (text.caseFold row.phone)
+  let queryOk = q == "" || nameHit || phoneHit
+  let statusOk = statusKey == "" || statusKey == status.key row.status
+  let dateOk = date == "" || date == row.visitDate
+  queryOk && statusOk && dateOk
+}
+
+pub fn visible q: String -> statusKey: String -> date: String -> rows: Array<Reservation> -> Array<Reservation> =
+  arrays.sortBy sortKey (arrays.filter (\row: Reservation -> matches q statusKey date row) rows)
+
+pub fn days rows: Array<Reservation> -> Array<String> =
+  maps.keys (arrays.groupBy (\row: Reservation -> row.visitDate) (arrays.sortBy sortKey rows))
+
+pub fn onDate date: String -> rows: Array<Reservation> -> Array<Reservation> =
+  arrays.sortBy sortKey (arrays.filter (\row: Reservation -> row.visitDate == date) rows)

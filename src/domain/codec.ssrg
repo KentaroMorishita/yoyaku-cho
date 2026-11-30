@@ -1,0 +1,157 @@
+// application/x-www-form-urlencoded の符号化。
+// ブラウザは日本語を %HH にし、空白を + にする。標準ライブラリに
+// プロセス向けのフォームデコーダがないため、ここでバイト列に戻す。
+
+import * as arrays from "std/array"
+import * as bytes from "std/bytes"
+import * as chars from "std/char"
+import * as ints from "std/int"
+import * as text from "std/text"
+import * as status from "self/domain/status"
+
+fn isUnreserved code: Int -> Bool =
+  (code >= 48 && code <= 57) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  code == 45 || code == 46 || code == 95 || code == 126
+
+fn percent code: Int -> String =
+  match ints.formatRadix 16 code {
+    Right hex -> {
+      let padded = if text.lengthScalars hex < 2 then "0" + hex else hex
+      "%" + text.toUpper padded
+    }
+    Left _ -> "%00"
+  }
+
+fn encodeByte code: Int -> String =
+  if isUnreserved code then
+    match chars.fromCodePoint code {
+      Just char -> chars.toString char
+      Nothing -> percent code
+    }
+  else percent code
+
+pub fn encodeComponent value: String -> String =
+  text.concat (map encodeByte (bytes.toInts (text.encodeUtf8 value)))
+
+fn hexValue char: Char -> Maybe<Int> = {
+  let code = chars.codePoint char
+  if code >= 48 && code <= 57 then Just (code - 48)
+  else if code >= 65 && code <= 70 then Just (code - 55)
+  else if code >= 97 && code <= 102 then Just (code - 87)
+  else Nothing
+}
+
+fn takeHex part: String -> Maybe<(bytes.Byte, String)> =
+  if text.lengthScalars part < 2 then Nothing
+  else
+    match text.scalarAt 0 part {
+      Nothing -> Nothing
+      Just high ->
+        match text.scalarAt 1 part {
+          Nothing -> Nothing
+          Just low ->
+            match hexValue high {
+              Nothing -> Nothing
+              Just highValue ->
+                match hexValue low {
+                  Nothing -> Nothing
+                  Just lowValue ->
+                    match bytes.byte (highValue * 16 + lowValue) {
+                      Left _ -> Nothing
+                      Right byte ->
+                        match text.sliceScalars 2 (text.lengthScalars part) part {
+                          Left _ -> Nothing
+                          Right rest -> Just (byte, rest)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+fn plain value: String -> bytes.Bytes =
+  text.encodeUtf8 (text.replaceAll "+" " " value)
+
+fn walk parts: Array<String> -> acc: bytes.Bytes -> bytes.Bytes =
+  match parts[0] {
+    Nothing -> acc
+    Just part ->
+      match takeHex part {
+        Just (byte, rest) ->
+          walk (arrays.drop 1 parts) (bytes.concat [acc, bytes.singleton byte, plain rest])
+        Nothing ->
+          walk (arrays.drop 1 parts) (bytes.concat [acc, plain ("%" + part)])
+      }
+  }
+
+fn decodeBytes value: String -> bytes.Bytes = {
+  let parts = text.split "%" value
+  match parts[0] {
+    Nothing -> bytes.empty ()
+    Just head -> walk (arrays.drop 1 parts) (plain head)
+  }
+}
+
+pub fn decodeComponent value: String -> String =
+  match text.decodeUtf8 (decodeBytes value) {
+    Right decoded -> decoded
+    Left _ -> value
+  }
+
+fn decodePair part: String -> (String, String) = {
+  let pieces = text.split "=" part
+  let key = match pieces[0] {
+    Just value -> decodeComponent value
+    Nothing -> ""
+  }
+  let raw = text.join "=" (arrays.drop 1 pieces)
+  (key, decodeComponent raw)
+}
+
+pub fn decodeForm body: String -> Array<(String, String)> =
+  if body == "" then []
+  else
+    map decodePair (
+      arrays.filter (\part: String -> part != "") (text.split "&" body)
+    )
+
+pub fn field name: String -> entries: Array<(String, String)> -> String =
+  match arrays.find (\pair: (String, String) ->
+    match pair {
+      (key, _) -> key == name
+    }
+  ) entries {
+    Just (_, value) -> value
+    Nothing -> ""
+  }
+
+pub fn encodeQuery pairs: Array<(String, String)> -> String = {
+  let encoded = arrays.filterMap (\pair: (String, String) ->
+    match pair {
+      (key, value) ->
+        if value == "" then Nothing
+        else Just (encodeComponent key + "=" + encodeComponent value)
+    }
+  ) pairs
+  let joined = text.join "&" encoded
+  if joined == "" then "" else "?" + joined
+}
+
+pub fn listPath q: String -> status: String -> date: String -> String =
+  "/" + encodeQuery [("q", q), ("status", status), ("date", date)]
+
+pub struct Filters {
+  pub q: String,
+  pub status: String,
+  pub date: String,
+  pub notice: String,
+}
+
+pub fn filtersFrom entries: Array<(String, String)> -> Filters = Filters {
+  q: text.trim (field "q" entries),
+  status: status.normalizeKey (field "status" entries),
+  date: text.trim (field "date" entries),
+  notice: field "notice" entries,
+}

@@ -1,0 +1,496 @@
+// 画面への経路。失敗は文字列に畳み、画面側には出さない。
+
+import * as arrays from "std/array"
+import * as bytes from "std/bytes"
+import * as console from "std/console"
+import * as effects from "std/effect"
+import * as fs from "std/fs"
+import * as html from "std/web/html"
+import * as ints from "std/int"
+import * as path from "std/path"
+import * as process from "std/process"
+import * as server from "std/http/server"
+import * as sqlite from "sqlite"
+import * as text from "std/text"
+import * as child from "std/child-process"
+import * as booking from "self/domain/booking"
+import * as codec from "self/domain/codec"
+import * as status from "self/domain/status"
+import * as store from "self/db/store"
+import * as today from "self/http/today"
+import * as pages from "self/view/pages"
+
+type Route =
+  | Home
+  | CreateForm
+  | Create
+  | Detail Int
+  | EditForm Int
+  | Update Int
+  | Transition Int
+  | DeleteForm Int
+  | Delete Int
+  | Styles
+  | Icon
+  | Font String
+  | Missing
+
+fn part parts: Array<String> -> index: Int -> String =
+  match parts[index] {
+    Just value -> value
+    Nothing -> ""
+  }
+
+fn parseId text: String -> Maybe<Int> =
+  match ints.parse text {
+    Right value -> if value > 0 then Just value else Nothing
+    Left _ -> Nothing
+  }
+
+fn getRoute parts: Array<String> -> Route = {
+  let count = arrays.length parts
+  let first = part parts 0
+  let second = part parts 1
+  let third = part parts 2
+  if count == 0 then Home
+  else if count == 1 && first == "favicon.ico" then Icon
+  else if count == 2 && first == "reservations" && second == "new" then CreateForm
+  else if count == 2 && first == "reservations" then
+    match parseId second {
+      Just id -> Detail id
+      Nothing -> Missing
+    }
+  else if count == 2 && first == "assets" && second == "app.css" then Styles
+  else if count == 2 && first == "assets" && second == "favicon.svg" then Icon
+  else if count == 3 && first == "reservations" then
+    match parseId second {
+      Nothing -> Missing
+      Just id ->
+        if third == "edit" then EditForm id
+        else if third == "delete" then DeleteForm id
+        else Missing
+    }
+  else if count == 3 && first == "assets" && second == "fonts" then Font third
+  else Missing
+}
+
+fn postRoute parts: Array<String> -> Route = {
+  let count = arrays.length parts
+  let first = part parts 0
+  let second = part parts 1
+  let third = part parts 2
+  if count == 1 && first == "reservations" then Create
+  else if count == 2 && first == "reservations" then
+    match parseId second {
+      Just id -> Update id
+      Nothing -> Missing
+    }
+  else if count == 3 && first == "reservations" then
+    match parseId second {
+      Nothing -> Missing
+      Just id ->
+        if third == "transition" then Transition id
+        else if third == "delete" then Delete id
+        else Missing
+    }
+  else Missing
+}
+
+fn route method: String -> path: String -> Route = {
+  let parts = arrays.filter (\piece: String -> piece != "") (text.split "/" path)
+  if method == "GET" then getRoute parts
+  else if method == "POST" then postRoute parts
+  else Missing
+}
+
+fn stripQuery value: String -> String =
+  if text.startsWith "?" value then
+    match text.sliceScalars 1 (text.lengthScalars value) value {
+      Right rest -> rest
+      Left _ -> value
+    }
+  else value
+
+fn queryText request: server.HttpServerRequest -> String =
+  match server.requestQuery request {
+    Nothing -> ""
+    Just value -> stripQuery value
+  }
+
+fn bodyText request: server.HttpServerRequest -> String =
+  match text.decodeUtf8 (server.requestBody request) {
+    Right value -> value
+    Left _ -> ""
+  }
+
+fn filtersOf request: server.HttpServerRequest -> codec.Filters =
+  codec.filtersFrom (codec.decodeForm (queryText request))
+
+fn formEntries request: server.HttpServerRequest -> Array<(String, String)> =
+  codec.decodeForm (bodyText request)
+
+fn htmlResponse status: Int -> body: String -> server.HttpServerResponse =
+  server.textResponse status [
+    server.header "content-type" "text/html; charset=utf-8",
+    server.header "x-content-type-options" "nosniff",
+    server.header "referrer-policy" "same-origin"
+  ] body
+
+fn redirect location: String -> server.HttpServerResponse =
+  server.emptyResponse 303 [
+    server.header "location" location,
+    server.header "x-content-type-options" "nosniff"
+  ]
+
+fn fallback -> server.HttpServerResponse =
+  server.textResponse 500 [
+    server.header "content-type" "text/html; charset=utf-8"
+  ] "<!doctype html><html lang='ja'><head><meta charset='utf-8'><title>予約帖</title></head><body style='margin:0;background:#f3efe7;color:#1c1915;font-family:sans-serif;padding:64px 24px'><main style='max-width:32rem'><h1 style='font-weight:500'>台帳を開けませんでした</h1><p>しばらくしてから、もう一度開いてください。</p></main></body></html>"
+
+effect fn painted tree: Either<html.HtmlBuildError, html.Html<Unit>> -> String
+  fails String = do {
+  page <- effects.fromEither tree |> effects.mapError (\error: html.HtmlBuildError -> show error)
+  effects.succeed (html.renderDocument page)
+}
+
+effect fn readText relative: String -> String
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  parsed <- effects.fromEither (path.parse relative)
+    |> effects.mapError (\error: path.PathError -> "ファイルのパスを解釈できません")
+  fs.readTextUtf8 parsed |> effects.mapError (\error: fs.FileTextError -> "ファイルを読めません")
+}
+
+effect fn readFile relative: String -> bytes.Bytes
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  parsed <- effects.fromEither (path.parse relative)
+    |> effects.mapError (\error: path.PathError -> "ファイルのパスを解釈できません")
+  fs.readBytes parsed |> effects.mapError (\error: fs.FileSystemError -> "ファイルを読めません")
+}
+
+fn fontFile name: String -> Maybe<String> =
+  match name {
+    "plex-latin-400.woff2" -> Just "public/fonts/plex-latin-400.woff2"
+    "plex-latin-500.woff2" -> Just "public/fonts/plex-latin-500.woff2"
+    "plex-jp-400.woff2" -> Just "public/fonts/plex-jp-400.woff2"
+    "plex-jp-500.woff2" -> Just "public/fonts/plex-jp-500.woff2"
+    "mincho-500.woff2" -> Just "public/fonts/mincho-500.woff2"
+    _ -> Nothing
+  }
+
+fn noticeKey bookingStatus: status.Status -> String =
+  match bookingStatus {
+    status.Provisional -> "updated"
+    status.Confirmed -> "confirmed"
+    status.Seated -> "seated"
+    status.Cancelled -> "cancelled"
+    status.NoShow -> "noshow"
+  }
+
+effect fn missingPage today: String -> server.HttpServerResponse
+  fails String = do {
+  body <- painted (pages.missing today)
+  effects.succeed (htmlResponse 404 body)
+}
+
+effect fn problemPage today: String -> row: booking.Reservation -> problem: String -> server.HttpServerResponse
+  fails String = do {
+  body <- painted (pages.detail today row "" problem)
+  effects.succeed (htmlResponse 422 body)
+}
+
+effect fn showLedger database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  body <- painted (pages.ledger now (filtersOf request) rows)
+  effects.succeed (htmlResponse 200 body)
+}
+
+effect fn showCreate database: sqlite.Database -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  body <- painted (pages.editor pages.Creating now (booking.blankDraft now) [] rows)
+  effects.succeed (htmlResponse 200 body)
+}
+
+effect fn saveCreate database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = {
+  let draft = booking.draftFromFields (formEntries request)
+  do {
+    now <- today.civilToday ()
+    rows <- store.all database
+    match booking.validateCreate draft now 0 rows {
+      Left errors -> do {
+        _ <- store.ping database
+        body <- painted (pages.editor pages.Creating now draft (booking.errorList (Left errors)) rows)
+        effects.succeed (htmlResponse 422 body)
+      }
+      Right proposal -> do {
+        stamp <- today.stamped ()
+        id <- store.insert database proposal stamp
+        effects.succeed (redirect ("/reservations/" + ints.format id + "?notice=created"))
+      }
+    }
+  }
+}
+
+effect fn showDetail database: sqlite.Database -> id: Int -> notice: String -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  match booking.findById id rows {
+    Nothing -> missingPage now
+    Just row -> do {
+      body <- painted (pages.detail now row notice "")
+      effects.succeed (htmlResponse 200 body)
+    }
+  }
+}
+
+effect fn showEdit database: sqlite.Database -> id: Int -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  match booking.findById id rows {
+    Nothing -> missingPage now
+    Just row ->
+      if status.canEdit row.status then do {
+        body <- painted (pages.editor (pages.Revising id) now (booking.draftFrom row) [] rows)
+        effects.succeed (htmlResponse 200 body)
+      } else do {
+        body <- painted (pages.locked now row)
+        effects.succeed (htmlResponse 200 body)
+      }
+  }
+}
+
+effect fn saveUpdate database: sqlite.Database -> id: Int -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = {
+  let draft = booking.draftFromFields (formEntries request)
+  do {
+    now <- today.civilToday ()
+    rows <- store.all database
+    match booking.findById id rows {
+      Nothing -> missingPage now
+      Just row ->
+        if status.canEdit row.status == False then do {
+          _ <- store.ping database
+          body <- painted (pages.locked now row)
+          effects.succeed (htmlResponse 422 body)
+        } else match booking.validateUpdate draft row.status now row.id rows {
+          Left errors -> do {
+            _ <- store.ping database
+            body <- painted (pages.editor (pages.Revising id) now draft (booking.errorList (Left errors)) rows)
+            effects.succeed (htmlResponse 422 body)
+          }
+          Right proposal -> do {
+            changes <- store.update database id proposal
+            if changes == 0 then missingPage now
+            else effects.succeed (redirect ("/reservations/" + ints.format id + "?notice=updated"))
+          }
+        }
+    }
+  }
+}
+
+effect fn change database: sqlite.Database -> id: Int -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = {
+  let actionText = codec.field "to" (formEntries request)
+  do {
+    now <- today.civilToday ()
+    rows <- store.all database
+    match booking.findById id rows {
+      Nothing -> missingPage now
+      Just row ->
+        match status.parseTransition actionText {
+          Nothing -> do {
+            _ <- store.ping database
+            problemPage now row "操作を認識できません。"
+          }
+          Just action ->
+            match status.apply row.status action {
+              Left _ -> do {
+                _ <- store.ping database
+                problemPage now row "その操作は、いまの状態ではできません。"
+              }
+              Right next -> do {
+                changes <- store.setStatus database id next
+                if changes == 0 then missingPage now
+                else effects.succeed (redirect ("/reservations/" + ints.format id + "?notice=" + noticeKey next))
+              }
+            }
+        }
+    }
+  }
+}
+
+effect fn showDelete database: sqlite.Database -> id: Int -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  match booking.findById id rows {
+    Nothing -> missingPage now
+    Just row -> do {
+      body <- painted (pages.confirmDelete now row)
+      effects.succeed (htmlResponse 200 body)
+    }
+  }
+}
+
+effect fn remove database: sqlite.Database -> id: Int -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  changes <- store.remove database id
+  if changes == 0 then missingPage now
+  else effects.succeed (redirect "/?notice=deleted")
+}
+
+effect fn stylesheet -> server.HttpServerResponse
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  body <- readText "public/app.css"
+  effects.succeed (server.textResponse 200 [
+    server.header "content-type" "text/css; charset=utf-8",
+    server.header "cache-control" "no-cache",
+    server.header "x-content-type-options" "nosniff"
+  ] body)
+}
+
+effect fn icon -> server.HttpServerResponse
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  body <- readFile "public/favicon.svg"
+  effects.succeed (server.bytesResponse 200 [
+    server.header "content-type" "image/svg+xml",
+    server.header "cache-control" "no-cache",
+    server.header "x-content-type-options" "nosniff"
+  ] body)
+}
+
+effect fn font name: String -> server.HttpServerResponse
+  with fileSystem: fs.FileSystem
+  fails String =
+  match fontFile name {
+    Nothing -> do {
+      parsed <- effects.fromEither (path.parse "public/app.css")
+        |> effects.mapError (\error: path.PathError -> "ファイルのパスを解釈できません")
+      _ <- fs.exists parsed |> effects.mapError (\error: fs.FileSystemError -> "ファイルを確認できません")
+      effects.succeed (server.textResponse 404 [server.header "content-type" "text/plain; charset=utf-8"] "not found")
+    }
+    Just relative -> do {
+      body <- readFile relative
+      effects.succeed (server.bytesResponse 200 [
+        server.header "content-type" "font/woff2",
+        server.header "cache-control" "public, max-age=604800",
+        server.header "x-content-type-options" "nosniff"
+      ] body)
+    }
+  }
+
+effect fn touch database: sqlite.Database -> Unit
+  with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  _ <- process.environment "YOYAKU_PORT"
+    |> effects.mapError (\error: process.ProcessError -> "環境変数を読めません")
+  parsed <- effects.fromEither (path.parse "public/app.css")
+    |> effects.mapError (\error: path.PathError -> "ファイルのパスを解釈できません")
+  _ <- fs.exists parsed |> effects.mapError (\error: fs.FileSystemError -> "ファイルを確認できません")
+  _ <- store.ping database
+  _ <- today.touchClock ()
+  effects.succeed ()
+}
+
+effect fn answer database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = {
+  let method = text.toUpper (server.requestMethod request)
+  let verb = if method == "HEAD" then "GET" else method
+  match route verb (server.requestPath request) {
+    Home -> do {
+      _ <- touch database
+      showLedger database request
+    }
+    CreateForm -> do {
+      _ <- touch database
+      showCreate database
+    }
+    Create -> do {
+      _ <- touch database
+      saveCreate database request
+    }
+    Detail id -> do {
+      _ <- touch database
+      showDetail database id (filtersOf request).notice
+    }
+    EditForm id -> do {
+      _ <- touch database
+      showEdit database id
+    }
+    Update id -> do {
+      _ <- touch database
+      saveUpdate database id request
+    }
+    Transition id -> do {
+      _ <- touch database
+      change database id request
+    }
+    DeleteForm id -> do {
+      _ <- touch database
+      showDelete database id
+    }
+    Delete id -> do {
+      _ <- touch database
+      remove database id
+    }
+    Styles -> do {
+      _ <- touch database
+      stylesheet ()
+    }
+    Icon -> do {
+      _ <- touch database
+      icon ()
+    }
+    Font name -> do {
+      _ <- touch database
+      font name
+    }
+    Missing -> do {
+      _ <- touch database
+      now <- today.civilToday ()
+      missingPage now
+    }
+  }
+}
+
+pub effect fn handle database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with
+    sqlite: sqlite.Sqlite,
+    console: Console,
+    fileSystem: fs.FileSystem,
+    process: process.Process,
+    childProcesses: child.ChildProcesses
+  fails Never = do {
+  result <- effects.attempt (answer database request)
+  match result {
+    Right response -> do {
+      _ <- effects.attempt (console.flush ())
+      effects.succeed response
+    }
+    Left error -> do {
+      _ <- effects.attempt (console.println ("予約帖: " + error))
+      effects.succeed (fallback ())
+    }
+  }
+}

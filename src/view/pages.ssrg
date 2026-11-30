@@ -1,0 +1,674 @@
+// 台帳、予約の入力、詳細、削除確認。状態にできる操作はパターンマッチの結果だけを出す。
+
+import * as arrays from "std/array"
+import * as html from "std/web/html"
+import * as ints from "std/int"
+import * as booking from "self/domain/booking"
+import * as codec from "self/domain/codec"
+import * as status from "self/domain/status"
+import * as time from "self/domain/time"
+import * as render from "self/view/render"
+
+pub type Mode =
+  | Creating
+  | Revising Int
+
+fn prepend acc: Array<String> -> item: String -> Array<String> =
+  arrays.append acc [item]
+
+fn reverse values: Array<String> -> Array<String> =
+  reduce [] prepend values
+
+fn stackStep acc: Array<html.Html<Unit>> -> group: Array<html.Html<Unit>> -> Array<html.Html<Unit>> =
+  arrays.append group acc
+
+fn stack groups: Array<Array<html.Html<Unit>>> -> Array<html.Html<Unit>> =
+  reduce [] stackStep groups
+
+fn noticeText key: String -> String =
+  match key {
+    "created" -> "予約を台帳に入れました。"
+    "updated" -> "予約を直しました。"
+    "confirmed" -> "予約を確定しました。"
+    "seated" -> "来店済みにしました。"
+    "cancelled" -> "キャンセルにしました。"
+    "noshow" -> "無断キャンセルにしました。"
+    "deleted" -> "予約を台帳から消しました。"
+    _ -> ""
+  }
+
+fn noticeBox key: String -> Array<html.Html<Unit>> =
+  match noticeText key {
+    "" -> []
+    text -> [html.div { class: "notice", role: "status", children: text }]
+  }
+
+fn alert text: String -> html.Html<Unit> =
+  html.div { class: "alert", role: "alert", children: text }
+
+fn pageHead kicker: String -> title: String -> lede: String -> action: html.Html<Unit> -> html.Html<Unit> =
+  html.header { class: "page-head", children: [
+    html.div { children: [
+      html.p { class: "kicker", children: kicker },
+      html.h1 { children: title },
+      html.p { class: "lede", children: lede }
+    ]},
+    action
+  ]}
+
+fn stat label: String -> value: String -> suffix: String -> html.Html<Unit> =
+  html.div { class: "stat", children: [
+    html.span { children: label },
+    html.strong { children: [
+      html.span { children: value },
+      html.span { class: "suffix", children: suffix }
+    ]}
+  ]}
+
+fn peakStat date: String -> rows: Array<booking.Reservation> -> html.Html<Unit> = {
+  let peak = booking.peakSeats date rows
+  html.div { class: "stat", children: [
+    html.span { children: "ピーク席数" },
+    html.strong { children: [
+      html.span { children: ints.format peak },
+      html.span { class: "suffix", children: "/ " + ints.format (time.capacity ()) }
+    ]},
+    render.meter peak
+  ]}
+}
+
+fn stats date: String -> rows: Array<booking.Reservation> -> html.Html<Unit> =
+  html.div { children: [
+    html.p { class: "stats-kicker", children: time.dayHeading date date + "の席" },
+    html.div { class: "stats", children: [
+      stat "組数" (ints.format (booking.partyCount date rows)) "組",
+      peakStat date rows,
+      stat "仮予約" (ints.format (booking.provisionalCount date rows)) "件"
+    ]}
+  ]}
+
+fn searchField value: String -> html.Html<Unit> =
+  html.div { class: "field", children: [
+    html.label { class: "label", htmlFor: "q", children: "名前・電話" },
+    html.input {
+      id: "q",
+      name: "q",
+      class: "control",
+      inputType: "search",
+      value: value,
+      placeholder: "高橋、090",
+      autoComplete: "off"
+    }
+  ]}
+
+fn dateFilter value: String -> html.Html<Unit> =
+  html.div { class: "field", children: [
+    html.label { class: "label", htmlFor: "filter-date", children: "日付" },
+    html.input { id: "filter-date", name: "date", class: "control", inputType: "date", value: value }
+  ]}
+
+fn chip label: String -> key: String -> filters: codec.Filters -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let className = if filters.status == key then "chip is-current" else "chip"
+  render.link className (codec.listPath filters.q key filters.date) label
+}
+
+fn chips filters: codec.Filters -> Either<html.HtmlBuildError, Array<html.Html<Unit>>> =
+  render.collect [
+    chip "すべて" "" filters,
+    chip "仮予約" "provisional" filters,
+    chip "確定" "confirmed" filters,
+    chip "来店済み" "seated" filters,
+    chip "キャンセル" "cancelled" filters,
+    chip "無断" "noshow" filters
+  ]
+
+fn partyLine row: booking.Reservation -> String =
+  ints.format row.partySize + "名 · " + row.phone
+
+fn guestQuiet name: String -> line: String -> html.Html<Unit> =
+  html.div { class: "who", children: [
+    html.span { class: "name", children: name },
+    html.span { class: "meta", children: line }
+  ]}
+
+fn guestNoted name: String -> line: String -> note: String -> html.Html<Unit> =
+  html.div { class: "who", children: [
+    html.span { class: "name", children: name },
+    html.span { class: "meta", children: line },
+    html.span { class: "note-line", children: note }
+  ]}
+
+fn guestBlock row: booking.Reservation -> html.Html<Unit> = {
+  let line = partyLine row
+  if row.note == "" then guestQuiet row.guestName line else guestNoted row.guestName line row.note
+}
+
+fn whenBlock row: booking.Reservation -> html.Html<Unit> = {
+  let clock = time.clock row.startMinute
+  let length = ints.format row.durationMinute + "分"
+  html.div { class: "when", children: [
+    html.span { class: "time", children: clock },
+    html.span { class: "duration", children: length }
+  ]}
+}
+
+fn entryLink target: html.WebUrl -> row: booking.Reservation -> html.Html<Unit> =
+  html.a { class: "entry", href: target, children: [
+    whenBlock row,
+    guestBlock row,
+    render.badge row.status
+  ]}
+
+fn entry row: booking.Reservation -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  target <- html.parseWebUrl ("/reservations/" + ints.format row.id)
+  Right (entryLink target row)
+}
+
+fn dayTitle date: String -> today: String -> Array<html.Html<Unit>> = {
+  let label = time.dayHeading date today
+  if date == today then [
+    html.span { children: label },
+    html.span { class: "today-pill", children: "今日" }
+  ] else [html.span { children: label }]
+}
+
+fn dayBlock date: String -> rows: Array<booking.Reservation> -> today: String -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  entries <- render.collect (map entry rows)
+  Right (html.section { class: "day", children: [
+    html.div { class: "day-head", children: [
+      html.h2 { children: dayTitle date today },
+      html.span { children: ints.format (arrays.length rows) + "件" }
+    ]},
+    html.div { class: "ledger", children: entries }
+  ]})
+}
+
+fn dayBlocks dates: Array<String> -> rows: Array<booking.Reservation> -> today: String -> Either<html.HtmlBuildError, Array<html.Html<Unit>>> =
+  render.collect (map (\date: String -> dayBlock date (booking.onDate date rows) today) dates)
+
+fn titled title: String -> blocks: Array<html.Html<Unit>> -> Array<html.Html<Unit>> =
+  if arrays.length blocks == 0 then []
+  else arrays.append blocks [html.h2 { class: "section-title", children: title }]
+
+fn emptyState title: String -> body: String -> action: html.Html<Unit> -> html.Html<Unit> =
+  html.div { class: "empty", children: [
+    html.h2 { children: title },
+    html.p { children: body },
+    action
+  ]}
+
+pub fn ledger
+  today: String
+  -> filters: codec.Filters
+  -> rows: Array<booking.Reservation>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let canonical = time.canonicalDate filters.date
+  let broken = filters.date != "" && absent canonical
+  let dateKey = match canonical {
+    Just iso -> iso
+    Nothing -> if filters.date == "" then "" else filters.date
+  }
+  let visible = booking.visible filters.q filters.status dateKey rows
+  let focus = orToday canonical today
+  let upcoming = arrays.filter (\row: booking.Reservation -> row.visitDate >= today) visible
+  let history = arrays.filter (\row: booking.Reservation -> row.visitDate < today) visible
+  let heading = if filters.date == "" then "予約" else match canonical {
+    Just iso -> time.dayHeading iso today
+    Nothing -> "予約"
+  }
+  let lede = if broken then "日付を確認してください。"
+    else if filters.date == "" then "これからの予約と、これまでの記録です。"
+    else ints.format (arrays.length visible) + "件"
+  do {
+    create <- render.link "btn btn-primary" "/reservations/new" "新しい予約"
+    clear <- render.link "btn btn-ghost" "/" "条件をクリア"
+    form <- render.getForm "filters" "/" [
+      searchField filters.q,
+      dateFilter filters.date,
+      render.hidden "status" filters.status,
+      html.div { class: "filter-actions", children: [
+        render.submit "btn btn-primary" "絞り込む",
+        clear
+      ]}
+    ]
+    statusChips <- chips filters
+    filteredBlocks <- dayBlocks (booking.days visible) visible today
+    upcomingBlocks <- dayBlocks (booking.days upcoming) upcoming today
+    historyBlocks <- dayBlocks (reverse (booking.days history)) history today
+    render.document render.Book today (heading + " · 予約帖") (stack [
+      [pageHead "台帳" heading lede create],
+      noticeBox filters.notice,
+      brokenAlert broken,
+      statCards broken focus rows,
+      [form],
+      [html.div { class: "chips", children: statusChips }],
+      ledgerBody filters broken visible rows upcoming upcomingBlocks historyBlocks filteredBlocks create clear
+    ])
+  }
+}
+
+fn brokenAlert broken: Bool -> Array<html.Html<Unit>> =
+  if broken then [alert "その日付は存在しません。"] else []
+
+fn statCards broken: Bool -> focus: String -> rows: Array<booking.Reservation> -> Array<html.Html<Unit>> =
+  if broken then [] else [stats focus rows]
+
+fn ledgerBody
+  filters: codec.Filters
+  -> broken: Bool
+  -> visible: Array<booking.Reservation>
+  -> rows: Array<booking.Reservation>
+  -> upcoming: Array<booking.Reservation>
+  -> upcomingBlocks: Array<html.Html<Unit>>
+  -> historyBlocks: Array<html.Html<Unit>>
+  -> filteredBlocks: Array<html.Html<Unit>>
+  -> create: html.Html<Unit>
+  -> clear: html.Html<Unit>
+  -> Array<html.Html<Unit>> =
+  if filters.date != "" then
+    if arrays.length visible == 0 && broken == False then
+      [emptyState "条件に合う予約はありません" "日付や状態を変えるか、条件をクリアしてください。" clear]
+    else filteredBlocks
+  else if arrays.length visible == 0 then
+    if arrays.length rows == 0 then
+      [emptyState "まだ予約がありません" "最初の一組を入れると、ここに並びます。" create]
+    else
+      [emptyState "条件に合う予約はありません" "名前や状態を変えるか、条件をクリアしてください。" clear]
+  else arrange upcoming upcomingBlocks historyBlocks
+
+fn absent value: Maybe<String> -> Bool =
+  match value {
+    Nothing -> True
+    Just _ -> False
+  }
+
+fn orToday value: Maybe<String> -> today: String -> String =
+  match value {
+    Just iso -> iso
+    Nothing -> today
+  }
+
+fn quietUpcoming upcoming: Array<booking.Reservation> -> Array<html.Html<Unit>> =
+  if arrays.length upcoming == 0 then
+    [html.p { class: "quiet later", children: "この先の予約はありません。" }]
+  else []
+
+fn arrange
+  upcoming: Array<booking.Reservation>
+  -> upcomingBlocks: Array<html.Html<Unit>>
+  -> historyBlocks: Array<html.Html<Unit>>
+  -> Array<html.Html<Unit>> =
+  stack [
+    titled "これから" upcomingBlocks,
+    quietUpcoming upcoming,
+    titled "これまでの記録" historyBlocks
+  ]
+
+fn messageFor field: String -> errors: Array<booking.BookingError> -> Maybe<String> =
+  match arrays.find (\error: booking.BookingError -> booking.errorField error == field) errors {
+    Just error -> Just (booking.errorMessage error)
+    Nothing -> Nothing
+  }
+
+fn choice name: String -> value: String -> label: String -> detail: String -> checked: Bool -> extra: String -> html.Html<Unit> =
+  html.label { class: "choice", children: [
+    html.input { inputType: "radio", name: name, value: value, checked: checked },
+    face label detail extra
+  ]}
+
+fn face label: String -> detail: String -> extra: String -> html.Html<Unit> =
+  if detail == "" then
+    html.span { class: "choice-face " + extra, children: html.span { class: "choice-time", children: label } }
+  else html.span { class: "choice-face " + extra, children: [
+    html.span { class: "choice-time", children: label },
+    html.span { class: "choice-left", children: detail }
+  ]}
+
+fn partyChoices draft: booking.Draft -> Array<html.Html<Unit>> =
+  map (\size: Int ->
+    choice "party_size" (ints.format size) (ints.format size) "" (draft.partySize == ints.format size) "is-number"
+  ) [1, 2, 3, 4, 5, 6, 7, 8]
+
+fn leftLabel date: String -> slot: time.Slot -> exclude: Int -> rows: Array<booking.Reservation> -> String =
+  if date == "" then "" else "残" + ints.format (booking.remaining date slot.minute slot.duration exclude rows)
+
+fn fullClass date: String -> slot: time.Slot -> exclude: Int -> rows: Array<booking.Reservation> -> String =
+  if date != "" && booking.remaining date slot.minute slot.duration exclude rows == 0 then "is-full" else ""
+
+fn slotChoices
+  service: String
+  -> date: String
+  -> exclude: Int
+  -> rows: Array<booking.Reservation>
+  -> draft: booking.Draft
+  -> Array<html.Html<Unit>> =
+  map (\slot: time.Slot ->
+    choice "slot" slot.key slot.label (leftLabel date slot exclude rows) (draft.slot == slot.key) (fullClass date slot exclude rows)
+  ) (time.slotsFor service)
+
+fn group label: String -> message: Maybe<String> -> children: Array<html.Html<Unit>> -> html.Html<Unit> =
+  match message {
+    Nothing -> html.fieldset { class: "field", children: [
+      html.legend { class: "label", children: label },
+      html.div { class: "choices", children: children }
+    ]}
+    Just text -> html.fieldset { class: "field is-invalid", children: [
+      html.legend { class: "label", children: label },
+      html.p { class: "field-error", children: text },
+      html.div { class: "choices", children: children }
+    ]}
+  }
+
+fn slotShell draft: booking.Draft -> errors: Array<booking.BookingError> -> String =
+  match messageFor "slot" errors {
+    Nothing -> "field"
+    Just _ -> if draft.slot == "" then "field is-invalid" else "field"
+  }
+
+fn slotError errors: Array<booking.BookingError> -> Array<html.Html<Unit>> =
+  match messageFor "slot" errors {
+    Nothing -> []
+    Just text -> [html.p { class: "field-error", children: text }]
+  }
+
+fn slotGroups date: String -> exclude: Int -> rows: Array<booking.Reservation> -> draft: booking.Draft -> errors: Array<booking.BookingError> -> html.Html<Unit> =
+  html.fieldset { class: slotShell draft errors, children: stack [
+    [html.legend { class: "label", children: "時間" }],
+    slotError errors,
+    [html.p { class: "slot-heading", children: "昼 · 90分" }],
+    [html.div { class: "slots", children: slotChoices "昼" date exclude rows draft }],
+    [html.p { class: "slot-heading", children: "夜 · 120分" }],
+    [html.div { class: "slots", children: slotChoices "夜" date exclude rows draft }],
+    [html.p { class: "hint", children: "残席は、その開始から席を取っているあいだの空きです。" }]
+  ]}
+
+fn initialGroup draft: booking.Draft -> errors: Array<booking.BookingError> -> Array<html.Html<Unit>> =
+  [group "受付" (messageFor "initial" errors) [
+    choice "initial" "provisional" "仮予約" "" (draft.initial != "confirmed") "",
+    choice "initial" "confirmed" "確定" "" (draft.initial == "confirmed") ""
+  ]]
+
+fn formBanner errors: Array<booking.BookingError> -> Array<html.Html<Unit>> =
+  if arrays.length errors == 0 then []
+  else [alert "保存できませんでした。表示された項目を直してください。"]
+
+fn editorPlace mode: Mode -> render.Place =
+  match mode {
+    Creating -> render.Composer
+    Revising _ -> render.Book
+  }
+
+fn editorTitle mode: Mode -> String =
+  match mode {
+    Creating -> "新しい予約"
+    Revising _ -> "予約を直す"
+  }
+
+fn editorKicker mode: Mode -> String =
+  match mode {
+    Creating -> "受付"
+    Revising _ -> "修正"
+  }
+
+fn editorSubmit mode: Mode -> String =
+  match mode {
+    Creating -> "台帳に入れる"
+    Revising _ -> "変更を保存"
+  }
+
+fn editorAction mode: Mode -> String =
+  match mode {
+    Creating -> "/reservations"
+    Revising id -> "/reservations/" + ints.format id
+  }
+
+fn editorBack mode: Mode -> String =
+  match mode {
+    Creating -> "/"
+    Revising id -> "/reservations/" + ints.format id
+  }
+
+fn editorExclude mode: Mode -> Int =
+  match mode {
+    Creating -> 0
+    Revising id -> id
+  }
+
+fn editorFocus mode: Mode -> errors: Array<booking.BookingError> -> Bool =
+  match mode {
+    Creating -> arrays.length errors == 0
+    Revising _ -> False
+  }
+
+fn initialNodes mode: Mode -> draft: booking.Draft -> errors: Array<booking.BookingError> -> Array<html.Html<Unit>> =
+  match mode {
+    Creating -> initialGroup draft errors
+    Revising _ -> []
+  }
+
+fn visitIso draft: booking.Draft -> String =
+  match time.canonicalDate draft.visitDate {
+    Just iso -> iso
+    Nothing -> ""
+  }
+
+fn dateHint iso: String -> today: String -> String =
+  match time.canonicalDate iso {
+    Just valid -> time.dayHeading valid today + "。今日より前の日は受け付けません。"
+    Nothing -> "今日より前の日は受け付けません。"
+  }
+
+pub fn editor
+  mode: Mode
+  -> today: String
+  -> draft: booking.Draft
+  -> errors: Array<booking.BookingError>
+  -> rows: Array<booking.Reservation>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let date = visitIso draft
+  let exclude = editorExclude mode
+  do {
+    nameField <- render.textField "guest-name" "guest_name" "名前" draft.guestName "姓と名。40字まで。" (messageFor "guest_name" errors) "text" "name" (editorFocus mode errors) "40"
+    phoneField <- render.textField "phone" "phone" "電話" draft.phone "ハイフンはあってもなくても構いません。" (messageFor "phone" errors) "tel" "tel" False "20"
+    visitField <- render.dateField "visit-date" "visit_date" "日付" draft.visitDate (dateHint draft.visitDate today) (messageFor "visit_date" errors) today
+    note <- render.noteField draft.note "アレルギーや席の希望。空欄でもかまいません。" (messageFor "note" errors)
+    back <- render.link "btn btn-ghost" (editorBack mode) "戻る"
+    form <- render.postForm "panel pad" (editorAction mode) [
+      html.div { class: "grid-2", children: [nameField, phoneField] },
+      visitField,
+      group "人数" (messageFor "party_size" errors) (partyChoices draft),
+      slotGroups date exclude rows draft errors,
+      note,
+      html.div { children: initialNodes mode draft errors },
+      html.div { class: "form-actions", children: [back, render.submit "btn btn-primary" (editorSubmit mode)] }
+    ]
+    render.document (editorPlace mode) today (editorTitle mode + " · 予約帖") (stack [
+      [pageHead (editorKicker mode) (editorTitle mode) "一組は8名まで。昼は90分、夜は120分で席を取ります。" back],
+      formBanner errors,
+      [form]
+    ])
+  }
+}
+
+fn lockedPanel row: booking.Reservation -> html.Html<Unit> = {
+  let message = status.guidance row.status
+  html.div { class: "panel pad narrow", children: [
+    html.p { children: message },
+    html.p { class: "quiet", children: "名前や時間を変えられるのは、来店前の仮予約と確定だけです。" }
+  ]}
+}
+
+pub fn locked today: String -> row: booking.Reservation -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  back <- render.link "btn btn-ghost" ("/reservations/" + ints.format row.id) "予約に戻る"
+  let lede = row.guestName + " · " + status.label row.status
+  render.document render.Book today "変更できない予約 · 予約帖" [
+    pageHead "修正" "この予約は直せません" lede back,
+    lockedPanel row
+  ]
+}
+
+fn noteFact row: booking.Reservation -> html.Html<Unit> = {
+  let text = if row.note == "" then "なし" else row.note
+  html.div { class: "fact note-block", children: [
+    html.span { children: "申し送り" },
+    html.p { children: text }
+  ]}
+}
+
+fn titleRow row: booking.Reservation -> html.Html<Unit> = {
+  let name = row.guestName
+  let mark = "badge " + status.key row.status
+  let label = status.label row.status
+  html.div { class: "title-row", children: [
+    html.h1 { children: name },
+    html.span { class: mark, children: label }
+  ]}
+}
+
+fn headCopy dayLabel: String -> summary: String -> row: booking.Reservation -> html.Html<Unit> =
+  html.div { children: [
+    html.p { class: "kicker", children: dayLabel },
+    titleRow row,
+    html.p { class: "lede", children: summary }
+  ]}
+
+fn detailHead today: String -> row: booking.Reservation -> back: html.Html<Unit> -> html.Html<Unit> = {
+  let dayLabel = time.dayHeading row.visitDate today
+  let summary = time.range row.startMinute row.durationMinute + " · " + ints.format row.partySize + "名"
+  html.header { class: "page-head", children: [
+    headCopy dayLabel summary row,
+    back
+  ]}
+}
+
+fn fact label: String -> value: String -> html.Html<Unit> =
+  html.div { class: "fact", children: [
+    html.span { children: label },
+    html.strong { children: value }
+  ]}
+
+fn actionClass transition: status.Transition -> String =
+  match transition {
+    status.Cancel -> "btn btn-ghost"
+    status.MarkNoShow -> "btn btn-ghost"
+    status.Confirm -> "btn btn-primary"
+    status.Seat -> "btn btn-primary"
+  }
+
+fn actionButton id: Int -> transition: status.Transition -> Either<html.HtmlBuildError, html.Html<Unit>> =
+  render.postForm "inline-form" ("/reservations/" + ints.format id + "/transition") [
+    render.command (actionClass transition) "to" (status.transitionKey transition) (status.transitionLabel transition)
+  ]
+
+fn editLink row: booking.Reservation -> Either<html.HtmlBuildError, Array<html.Html<Unit>>> =
+  if status.canEdit row.status then do {
+    link <- render.link "btn btn-ghost" ("/reservations/" + ints.format row.id + "/edit") "内容を直す"
+    Right [link]
+  } else Right []
+
+fn factsBlock row: booking.Reservation -> html.Html<Unit> = {
+  let whenText = time.japaneseDate row.visitDate + " " + time.range row.startMinute row.durationMinute
+  let count = ints.format row.partySize + "名"
+  let received = time.stampLabel row.createdAt
+  html.div { class: "facts", children: [
+    fact "日時" whenText,
+    fact "人数" count,
+    fact "電話" row.phone,
+    fact "受け付け" received,
+    noteFact row
+  ]}
+}
+
+fn recordSection row: booking.Reservation -> html.Html<Unit> =
+  html.section { class: "panel pad", children: [factsBlock row] }
+
+fn transitionStack transitions: Array<html.Html<Unit>> -> html.Html<Unit> =
+  html.div { class: "action-stack", children: transitions }
+
+fn editStack edit: Array<html.Html<Unit>> -> html.Html<Unit> =
+  html.div { class: "action-extra", children: edit }
+
+fn actionCard
+  row: booking.Reservation
+  -> transitions: Array<html.Html<Unit>>
+  -> edit: Array<html.Html<Unit>>
+  -> remove: html.Html<Unit>
+  -> html.Html<Unit> = {
+  let message = status.guidance row.status
+  html.section { class: "panel pad action-card", children: [
+    html.h2 { children: "状態を変える" },
+    html.p { class: "quiet", children: message },
+    transitionStack transitions,
+    editStack edit,
+    remove
+  ]}
+}
+
+fn detailLayout
+  row: booking.Reservation
+  -> transitions: Array<html.Html<Unit>>
+  -> edit: Array<html.Html<Unit>>
+  -> remove: html.Html<Unit>
+  -> html.Html<Unit> =
+  html.div { class: "detail", children: [
+    recordSection row,
+    actionCard row transitions edit remove
+  ]}
+
+pub fn detail
+  today: String
+  -> row: booking.Reservation
+  -> notice: String
+  -> problem: String
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  back <- render.link "btn btn-ghost" "/" "台帳へ"
+  transitions <- render.collect (map (\action: status.Transition -> actionButton row.id action) (status.allowed row.status))
+  edit <- editLink row
+  remove <- render.link "danger-link" ("/reservations/" + ints.format row.id + "/delete") "この予約を削除"
+  render.document render.Book today (row.guestName + " · 予約帖") (stack [
+    [detailHead today row back],
+    noticeBox notice,
+    if problem == "" then [] else [alert problem],
+    [detailLayout row transitions edit remove]
+  ])
+}
+
+fn deleteHead today: String -> row: booking.Reservation -> back: html.Html<Unit> -> html.Html<Unit> = {
+  let lede = row.guestName + " · " + time.dayHeading row.visitDate today + " " + time.clock row.startMinute
+  pageHead "削除" "この予約を台帳から消しますか" lede back
+}
+
+fn confirmWho today: String -> row: booking.Reservation -> html.Html<Unit> = {
+  let name = row.guestName
+  let summary = time.dayHeading row.visitDate today + " " + time.clock row.startMinute + " · " + ints.format row.partySize + "名"
+  html.div { class: "confirm-who", children: [
+    html.strong { children: name },
+    html.p { class: "quiet", children: summary }
+  ]}
+}
+
+fn confirmPanel today: String -> row: booking.Reservation -> form: html.Html<Unit> -> html.Html<Unit> =
+  html.div { class: "panel pad narrow confirm", children: [
+    alert "削除すると元に戻せません。キャンセルと違い、記録も残りません。",
+    confirmWho today row,
+    form
+  ]}
+
+pub fn confirmDelete today: String -> row: booking.Reservation -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  back <- render.link "btn btn-ghost" ("/reservations/" + ints.format row.id) "戻る"
+  form <- render.postForm "form-actions" ("/reservations/" + ints.format row.id + "/delete") [
+    back,
+    render.submit "btn btn-danger" "削除する"
+  ]
+  render.document render.Book today "削除の確認 · 予約帖" [
+    deleteHead today row back,
+    confirmPanel today row form
+  ]
+}
+
+pub fn missing today: String -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  back <- render.link "btn btn-primary" "/" "台帳へ"
+  render.document render.Book today "見つかりません · 予約帖" [
+    pageHead "404" "ページが見つかりません" "アドレスを確認するか、台帳に戻ってください。" back
+  ]
+}

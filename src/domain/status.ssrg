@@ -1,0 +1,126 @@
+// 予約の状態と、その状態から許される操作。
+// 画面と保存の両方は、この定義以外の遷移を持たない。
+
+pub type Status deriving Eq, Show =
+  | Provisional
+  | Confirmed
+  | Seated
+  | Cancelled
+  | NoShow
+
+pub type Transition deriving Eq, Show =
+  | Confirm
+  | Seat
+  | Cancel
+  | MarkNoShow
+
+pub fn key status: Status -> String =
+  match status {
+    Provisional -> "provisional"
+    Confirmed -> "confirmed"
+    Seated -> "seated"
+    Cancelled -> "cancelled"
+    NoShow -> "noshow"
+  }
+
+pub fn label status: Status -> String =
+  match status {
+    Provisional -> "仮予約"
+    Confirmed -> "確定"
+    Seated -> "来店済み"
+    Cancelled -> "キャンセル"
+    NoShow -> "無断"
+  }
+
+pub fn parse text: String -> Maybe<Status> =
+  match text {
+    "provisional" -> Just Provisional
+    "confirmed" -> Just Confirmed
+    "seated" -> Just Seated
+    "cancelled" -> Just Cancelled
+    "noshow" -> Just NoShow
+    _ -> Nothing
+  }
+
+// 未知の絞り込み値は「すべて」に戻し、空の台帳に落とさない。
+pub fn normalizeKey text: String -> String =
+  match parse text {
+    Just status -> key status
+    Nothing -> ""
+  }
+
+pub fn transitionKey transition: Transition -> String =
+  match transition {
+    Confirm -> "confirm"
+    Seat -> "seat"
+    Cancel -> "cancel"
+    MarkNoShow -> "noshow"
+  }
+
+pub fn parseTransition text: String -> Maybe<Transition> =
+  match text {
+    "confirm" -> Just Confirm
+    "seat" -> Just Seat
+    "cancel" -> Just Cancel
+    "noshow" -> Just MarkNoShow
+    _ -> Nothing
+  }
+
+pub fn transitionLabel transition: Transition -> String =
+  match transition {
+    Confirm -> "確定にする"
+    Seat -> "来店済みにする"
+    Cancel -> "キャンセルにする"
+    MarkNoShow -> "無断にする"
+  }
+
+// 席を確保したままの状態。キャンセルと無断は席を戻す。
+pub fn holds status: Status -> Bool =
+  match status {
+    Provisional -> True
+    Confirmed -> True
+    Seated -> True
+    Cancelled -> False
+    NoShow -> False
+  }
+
+// 来店前だけ、名前や時間を直せる。
+pub fn canEdit status: Status -> Bool =
+  match status {
+    Provisional -> True
+    Confirmed -> True
+    Seated -> False
+    Cancelled -> False
+    NoShow -> False
+  }
+
+pub fn allowed status: Status -> Array<Transition> =
+  match status {
+    Provisional -> [Confirm, Cancel]
+    Confirmed -> [Seat, Cancel, MarkNoShow]
+    Seated -> []
+    Cancelled -> []
+    NoShow -> []
+  }
+
+pub fn guidance status: Status -> String =
+  match status {
+    Provisional -> "仮予約です。確定するか、キャンセルできます。"
+    Confirmed -> "確定しています。来店、キャンセル、無断に変えられます。"
+    Seated -> "来店済みです。内容も状態も、ここから先は変えません。"
+    Cancelled -> "キャンセル済みです。席は空いています。"
+    NoShow -> "無断キャンセルです。席は空いています。"
+  }
+
+pub type StatusError deriving Eq, Show =
+  | TransitionForbidden (Status, Transition)
+
+pub fn apply current: Status -> action: Transition -> Either<StatusError, Status> =
+  match (current, action) {
+    (Provisional, Confirm) -> Right Confirmed
+    (Provisional, Cancel) -> Right Cancelled
+    (Confirmed, Seat) -> Right Seated
+    (Confirmed, Cancel) -> Right Cancelled
+    (Confirmed, MarkNoShow) -> Right NoShow
+    _ -> Left (TransitionForbidden (current, action))
+  }

@@ -1,0 +1,96 @@
+// 壁時計の日付。Seseragi の Clock は単調増加の瞬間しか返さないので、
+// 暦の「今日」は TZ=Asia/Tokyo の date から取る。
+
+import * as bytes from "std/bytes"
+import * as child from "std/child-process"
+import * as effects from "std/effect"
+import * as process from "std/process"
+import * as text from "std/text"
+import * as time from "self/domain/time"
+
+fn dateCommand argument: String -> Either<String, child.Command> =
+  match child.command (child.SearchPath "date") {
+    Left _ -> Left "date コマンドを用意できません"
+    Right command ->
+      match child.addArgument argument command {
+        Left _ -> Left "date の引数を付けられません"
+        Right withArg ->
+          match child.setEnvironment "TZ" "Asia/Tokyo" withArg {
+            Left _ -> Right withArg
+            Right ready -> Right ready
+          }
+      }
+  }
+
+effect fn capture argument: String -> String
+  with childProcesses: child.ChildProcesses
+  fails String = do {
+  command <- effects.fromEither (dateCommand argument)
+  captured <- child.runCaptured (child.defaultCaptureLimit ()) (bytes.empty ()) command
+    |> effects.mapError (\error: child.ChildProcessError -> show error)
+  match captured.status {
+    child.ChildExited 0 ->
+      match text.decodeUtf8 captured.stdout {
+        Right value -> effects.succeed (text.trim value)
+        Left _ -> effects.fail "date の出力を読めません"
+      }
+    _ -> effects.fail "date が失敗しました"
+  }
+}
+
+fn fromMaybe date: Maybe<String> -> String =
+  match date {
+    Just raw ->
+      match time.canonicalDate raw {
+        Just iso -> iso
+        Nothing -> ""
+      }
+    Nothing -> ""
+  }
+
+fn usable raw: String -> String =
+  match time.canonicalDate raw {
+    Just iso -> iso
+    Nothing -> "2026-11-30"
+  }
+
+fn prefer override: String -> clock: String -> String =
+  if override == "" then clock else override
+
+effect fn readOverride -> String
+  with process: process.Process
+  fails Never = do {
+  found <- effects.attempt (process.environment "YOYAKU_TODAY")
+  match found {
+    Right date -> effects.succeed (fromMaybe date)
+    Left _ -> effects.succeed ""
+  }
+}
+
+pub effect fn civilToday -> String
+  with process: process.Process, childProcesses: child.ChildProcesses
+  fails Never = do {
+  chosen <- readOverride ()
+  clock <- effects.attempt (capture "+%F")
+  match clock {
+    Right raw -> effects.succeed (prefer chosen (usable raw))
+    Left _ -> effects.succeed (prefer chosen "2026-11-30")
+  }
+}
+
+pub effect fn touchClock -> Unit
+  with childProcesses: child.ChildProcesses
+  fails Never = do {
+  _ <- effects.attempt (capture "+%F")
+  effects.succeed ()
+}
+
+pub effect fn stamped -> String
+  with childProcesses: child.ChildProcesses
+  fails Never = do {
+  result <- effects.attempt (capture "-Iseconds")
+  match result {
+    Right value -> effects.succeed value
+    Left _ -> effects.succeed "2026-11-30T00:00:00+09:00"
+  }
+}

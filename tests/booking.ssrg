@@ -1,0 +1,174 @@
+import * as arrays from "std/array"
+import * as nel from "std/non-empty-list"
+import * as test from "std/test"
+import * as text from "std/text"
+import * as booking from "self/domain/booking"
+import * as codec from "self/domain/codec"
+import * as status from "self/domain/status"
+import * as time from "self/domain/time"
+
+fn repeat count: Int -> value: String -> String =
+  if count <= 0 then "" else value + repeat (count - 1) value
+
+fn row
+  id: Int
+  -> party: Int
+  -> minute: Int
+  -> duration: Int
+  -> bookingStatus: status.Status
+  -> date: String
+  -> booking.Reservation =
+  booking.Reservation {
+    id: id,
+    guestName: "客",
+    phone: "090-0000-0000",
+    partySize: party,
+    visitDate: date,
+    startMinute: minute,
+    durationMinute: duration,
+    note: "",
+    status: bookingStatus,
+    createdAt: "2026-11-01T00:00:00+09:00",
+  }
+
+fn lunch -> Array<booking.Reservation> = [
+  row 1 2 690 90 status.Confirmed "2026-11-30",
+  row 2 4 720 90 status.Provisional "2026-11-30",
+  row 3 3 750 90 status.Confirmed "2026-11-30",
+  row 4 5 780 90 status.Confirmed "2026-11-30"
+]
+
+fn draft party: String -> slot: String -> booking.Draft = booking.Draft {
+  guestName: "新規 客",
+  phone: "090-1111-2222",
+  partySize: party,
+  visitDate: "2026-11-30",
+  slot: slot,
+  note: "",
+  initial: "provisional",
+}
+
+fn failedWith error: booking.BookingError -> result: Either<nel.NonEmptyList<booking.BookingError>, booking.Proposal> -> Bool =
+  match arrays.find (\item: booking.BookingError -> item == error) (booking.errorList result) {
+    Just _ -> True
+    Nothing -> False
+  }
+
+fn succeeded result: Either<nel.NonEmptyList<booking.BookingError>, booking.Proposal> -> Bool =
+  match result {
+    Right _ -> True
+    Left _ -> False
+  }
+
+fn shortPhone -> Either<nel.NonEmptyList<booking.BookingError>, booking.Proposal> =
+  booking.validateCreate (booking.Draft {
+    guestName: "桁 不足",
+    phone: "090",
+    partySize: "2",
+    visitDate: "2026-12-01",
+    slot: "1130",
+    note: "",
+    initial: "provisional",
+  }) today 0 []
+
+let today = "2026-11-30"
+let rows = lunch ()
+let six = booking.validateCreate (draft "6" "1230") today 0 rows
+let seven = booking.validateCreate (draft "7" "1230") today 0 rows
+let early = booking.validateCreate (draft "2" "1130") today 0 rows
+let past = booking.validateCreate (booking.Draft {
+  guestName: "過去 客",
+  phone: "090-1111-2222",
+  partySize: "2",
+  visitDate: "2026-11-29",
+  slot: "1130",
+  note: "",
+  initial: "confirmed",
+}) today 0 []
+let blank = booking.validateCreate (booking.Draft {
+  guestName: " ",
+  phone: "",
+  partySize: "",
+  visitDate: "",
+  slot: "",
+  note: "",
+  initial: "provisional",
+}) today 0 []
+let longNote = booking.validateCreate (booking.Draft {
+  guestName: "長文 客",
+  phone: "090-1111-2222",
+  partySize: "2",
+  visitDate: "2026-12-01",
+  slot: "1800",
+  note: repeat 201 "あ",
+  initial: "provisional",
+}) today 0 []
+let cancelled = [
+  row 1 2 690 90 status.Cancelled "2026-11-30",
+  row 2 4 720 90 status.Provisional "2026-11-30"
+]
+let visible = booking.visible "美咲" "" "" [
+  booking.Reservation {
+    id: 8,
+    guestName: "高橋 美咲",
+    phone: "090-1111-2222",
+    partySize: 2,
+    visitDate: "2026-12-01",
+    startMinute: 690,
+    durationMinute: 90,
+    note: "",
+    status: status.Confirmed,
+    createdAt: "2026-11-01T00:00:00+09:00",
+  },
+  row 9 2 720 90 status.Confirmed "2026-12-02"
+]
+
+pub let tests: test.Test =
+  test.suite "予約帖" [
+    test.test "1970-01-01 は木曜" (test.equal "木" (time.weekdayLabel "1970-01-01")),
+    test.test "2026-11-30 は月曜" (test.equal "月" (time.weekdayLabel "2026-11-30")),
+    test.test "2026-11-28 は土曜" (test.equal "土" (time.weekdayLabel "2026-11-28")),
+    test.test "存在しない日は曜日を空にする" (test.equal "" (time.weekdayLabel "2026-02-31")),
+    test.test "見出しは月日と曜日" (test.equal "11月30日（月）" (time.dayHeading "2026-11-30" today)),
+    test.test "12:30 から 90 分" (test.equal "12:30–14:00" (time.range 750 90)),
+    test.test "仮予約は確定とキャンセルだけ" (test.equal True (
+      match status.apply status.Provisional status.Seat {
+        Left _ -> True
+        Right _ -> False
+      }
+    )),
+    test.test "仮予約は確定にできる" (test.equal True (
+      match status.apply status.Provisional status.Confirm {
+        Right value -> value == status.Confirmed
+        Left _ -> False
+      }
+    )),
+    test.test "来店済みはキャンセルできない" (test.equal False (status.canEdit status.Seated)),
+    test.test "ピークは 12 席" (test.equal 12 (booking.peakSeats today rows)),
+    test.test "12:30 の残席は 6" (test.equal 6 (booking.remaining today 750 90 0 rows)),
+    test.test "残席ぴったりの 6 名は入る" (test.equal True (succeeded six)),
+    test.test "残席を超える 7 名は断る" (test.equal True (
+      failedWith (booking.OverCapacity (14, 7, 20)) seven
+    )),
+    test.test "早い時間の 2 名は入る" (test.equal True (succeeded early)),
+    test.test "キャンセル済みは席を使わない" (test.equal 4 (booking.seatsUsed today 720 90 0 cancelled)),
+    test.test "過去の日付は受け付けない" (test.equal True (failedWith booking.DateInPast past)),
+    test.test "空欄は名前と電話を同時に指摘する" (test.equal 5 (arrays.length (booking.errorList blank))),
+    test.test "空の名前" (test.equal True (failedWith booking.NameRequired blank)),
+    test.test "空の電話" (test.equal True (failedWith booking.PhoneRequired blank)),
+    test.test "長すぎる申し送り" (test.equal True (failedWith booking.NoteTooLong longNote)),
+    test.test "電話番号の桁" (test.equal True (failedWith booking.PhoneInvalid (shortPhone ()))),
+    test.test "検索は名前の一部に合う" (test.equal 1 (arrays.length visible)),
+    test.test "日付の並び" (test.equal "2026-11-30" (
+      match (booking.days rows)[0] {
+        Just date -> date
+        Nothing -> ""
+      }
+    )),
+    test.test "日本語の往復" (test.equal "高橋 美咲" (codec.decodeComponent (codec.encodeComponent "高橋 美咲"))),
+    test.test "パーセント符号化" (test.equal "高橋" (codec.decodeComponent "%E9%AB%98%E6%A9%8B")),
+    test.test "プラスは空白" (test.equal "a b" (codec.decodeComponent "a+b")),
+    test.test "台帳のリンク" (test.equal True (
+      text.contains "status=confirmed" (codec.listPath "" "confirmed" "")
+    ))
+  ]

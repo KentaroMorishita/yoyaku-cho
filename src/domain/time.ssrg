@@ -1,0 +1,192 @@
+// 食堂の営業枠と、暦の表示。
+// LocalDate は中身を取り出せないので、妥当性だけを std/time に任せ、
+// 年月日の計算は正規化した YYYY-MM-DD から行う。
+
+import * as arrays from "std/array"
+import * as ints from "std/int"
+import * as text from "std/text"
+import * as civil from "std/time"
+
+pub struct Slot {
+  pub key: String,
+  pub label: String,
+  pub minute: Int,
+  pub duration: Int,
+  pub service: String,
+}
+
+pub struct Ymd {
+  pub year: Int,
+  pub month: Int,
+  pub day: Int,
+}
+
+pub fn capacity -> Int = 20
+
+pub fn maxParty -> Int = 8
+
+pub fn venue -> String = "食堂 ほりかわ"
+
+pub fn slots -> Array<Slot> = [
+  Slot { key: "1130", label: "11:30", minute: 690, duration: 90, service: "昼" },
+  Slot { key: "1200", label: "12:00", minute: 720, duration: 90, service: "昼" },
+  Slot { key: "1230", label: "12:30", minute: 750, duration: 90, service: "昼" },
+  Slot { key: "1300", label: "13:00", minute: 780, duration: 90, service: "昼" },
+  Slot { key: "1330", label: "13:30", minute: 810, duration: 90, service: "昼" },
+  Slot { key: "1730", label: "17:30", minute: 1050, duration: 120, service: "夜" },
+  Slot { key: "1800", label: "18:00", minute: 1080, duration: 120, service: "夜" },
+  Slot { key: "1830", label: "18:30", minute: 1110, duration: 120, service: "夜" },
+  Slot { key: "1900", label: "19:00", minute: 1140, duration: 120, service: "夜" },
+  Slot { key: "1930", label: "19:30", minute: 1170, duration: 120, service: "夜" },
+  Slot { key: "2000", label: "20:00", minute: 1200, duration: 120, service: "夜" }
+]
+
+pub fn findSlot key: String -> Maybe<Slot> =
+  arrays.find (\slot: Slot -> slot.key == key) (slots ())
+
+pub fn slotKey minute: Int -> String =
+  match arrays.find (\slot: Slot -> slot.minute == minute) (slots ()) {
+    Just slot -> slot.key
+    Nothing -> ""
+  }
+
+pub fn slotsFor service: String -> Array<Slot> =
+  arrays.filter (\slot: Slot -> slot.service == service) (slots ())
+
+fn pad2 value: Int -> String =
+  if value < 10 then "0" + ints.format value else ints.format value
+
+pub fn clock minute: Int -> String = {
+  let hour = minute / 60
+  let rest = minute - hour * 60
+  pad2 hour + ":" + pad2 rest
+}
+
+pub fn range start: Int -> duration: Int -> String =
+  clock start + "–" + clock (start + duration)
+
+pub fn canonicalDate text: String -> Maybe<String> =
+  match civil.parseLocalDate (text.trim text) {
+    Right date -> Just (civil.formatLocalDate date)
+    Left _ -> Nothing
+  }
+
+fn unpad value: String -> String =
+  if text.startsWith "0" value && text.lengthScalars value > 1 then
+    match text.sliceScalars 1 (text.lengthScalars value) value {
+      Right rest -> unpad rest
+      Left _ -> value
+    }
+  else value
+
+fn readPart value: String -> Maybe<Int> =
+  match ints.parse (unpad value) {
+    Right number -> Just number
+    Left _ -> Nothing
+  }
+
+fn dateParts iso: String -> Maybe<Ymd> = {
+  let bits = text.split "-" iso
+  match bits[0] {
+    Nothing -> Nothing
+    Just yearText ->
+      match bits[1] {
+        Nothing -> Nothing
+        Just monthText ->
+          match bits[2] {
+            Nothing -> Nothing
+            Just dayText ->
+              match readPart yearText {
+                Nothing -> Nothing
+                Just year ->
+                  match readPart monthText {
+                    Nothing -> Nothing
+                    Just month ->
+                      match readPart dayText {
+                        Nothing -> Nothing
+                        Just day -> Just (Ymd { year: year, month: month, day: day })
+                      }
+                  }
+              }
+          }
+      }
+  }
+}
+
+// Howard Hinnant の通日。1970-01-01 を 0 とする。
+fn daysFromCivil year: Int -> month: Int -> day: Int -> Int = {
+  let yearValue = if month <= 2 then year - 1 else year
+  let era = yearValue / 400
+  let yearOfEra = yearValue - era * 400
+  let monthPrime = if month > 2 then month - 3 else month + 9
+  let dayOfYear = (153 * monthPrime + 2) / 5 + day - 1
+  let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+  era * 146097 + dayOfEra - 719468
+}
+
+fn mod7 value: Int -> Int = {
+  let remainder = value - (value / 7) * 7
+  if remainder < 0 then remainder + 7 else remainder
+}
+
+fn weekdayName index: Int -> String =
+  match index {
+    0 -> "木"
+    1 -> "金"
+    2 -> "土"
+    3 -> "日"
+    4 -> "月"
+    5 -> "火"
+    6 -> "水"
+    _ -> ""
+  }
+
+fn ymdOf iso: String -> Maybe<Ymd> =
+  match canonicalDate iso {
+    Nothing -> Nothing
+    Just valid -> dateParts valid
+  }
+
+pub fn weekdayLabel iso: String -> String =
+  match ymdOf iso {
+    Nothing -> ""
+    Just ymd -> weekdayName (mod7 (daysFromCivil ymd.year ymd.month ymd.day))
+  }
+
+pub fn japaneseDate iso: String -> String =
+  match ymdOf iso {
+    Nothing -> iso
+    Just ymd ->
+      ints.format ymd.year + "年" + ints.format ymd.month + "月" + ints.format ymd.day + "日"
+  }
+
+pub fn dayHeading iso: String -> today: String -> String =
+  match ymdOf iso {
+    Nothing -> iso
+    Just ymd -> {
+      let core =
+        ints.format ymd.month + "月" + ints.format ymd.day + "日（" +
+        weekdayName (mod7 (daysFromCivil ymd.year ymd.month ymd.day)) + "）"
+      match ymdOf today {
+        Just current ->
+          if ymd.year == current.year then core else ints.format ymd.year + "年" + core
+        Nothing -> core
+      }
+    }
+  }
+
+pub fn stampLabel value: String -> String = {
+  let parts = text.split "T" value
+  match parts[0] {
+    Nothing -> value
+    Just date ->
+      match parts[1] {
+        Nothing -> japaneseDate date
+        Just rest ->
+          match text.sliceScalars 0 5 rest {
+            Right clockText -> japaneseDate date + " " + clockText
+            Left _ -> japaneseDate date
+          }
+      }
+  }
+}

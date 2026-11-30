@@ -1,0 +1,118 @@
+schema = 1
+language = "0.1.0"
+standard_library = "0.1.0"
+unicode = "17.0.0"
+timezone_database = "2025b"
+root = "yoyaku-cho@0.1.0#workspace:."
+
+[[packages]]
+id = "seseragi/sqlite@0.1.0#path:vendor/sqlite"
+name = "seseragi/sqlite"
+version = "0.1.0"
+source_kind = "path"
+source = "vendor/sqlite"
+manifest_digest = "sha256:4dcd3d3be0df97b9049bf536e9a9a8307c118791891aec263e74b0a96be6d797"
+content_digest = "sha256:51a0090f2f099b5b2439daa9ecdb55391b53082f3cf21c018916e0cf5ab20931"
+dependencies = []
+
+[[packages]]
+id = "yoyaku-cho@0.1.0#workspace:."
+name = "yoyaku-cho"
+version = "0.1.0"
+source_kind = "workspace"
+source = "."
+manifest_digest = "sha256:096c9ee6b25f92274342f37c49b0f2d6161e66a68a072bdfda5f1dab393419d1"
+content_digest = "sha256:88db4c033f796f292dbc82f8b7c421f7d9b5ac6276bf535e0cb94d891916dd57"
+dependencies = [
+  { import = "sqlite", package = "seseragi/sqlite@0.1.0#path:vendor/sqlite" },
+]
+
+[[providers]]
+field = "sqlite"
+service = "seseragi/sqlite::Sqlite"
+required_contract = "1.0"
+provider_contract = "1.0"
+provider = "seseragi/runtime-sqlite#bun"
+package_version = "0.62.31"
+package_source = "toolchain:seseragi/runtime-bun@0.62.31"
+package_digest = "sha256:8237aa2d4468dbd239df3feb2c0e6bef27d8fa1be975969386417a57e0d5821a"
+artifact_digest = "sha256:8ec1359356e1fd2070ee048c26ddf7b42b8b05d86e9f447c40070c6faadfed11"
+backend = "typescript"
+backend_abi_major = 1
+target = "bun-process"
+entry_module = "seseragi/runtime-sqlite/bun"
+entry_export = "provider"
+runtime_features = ["foreign.task-load"]
+host_packages = []
+
+[[providers]]
+field = "childProcesses"
+service = "std/child-process::ChildProcesses"
+required_contract = "1.0"
+provider_contract = "1.0"
+provider = "seseragi/runtime-bun#child-process"
+package_version = "0.62.31"
+package_source = "toolchain:seseragi/runtime-bun@0.62.31"
+package_digest = "sha256:8237aa2d4468dbd239df3feb2c0e6bef27d8fa1be975969386417a57e0d5821a"
+artifact_digest = "sha256:2072230b72f487673a93c014eab77e8045b66dc3c554bf68d481c329813cd0c8"
+backend = "typescript"
+backend_abi_major = 1
+target = "bun-process"
+entry_module = "seseragi/runtime-bun/child-process"
+entry_export = "provider"
+runtime_features = ["foreign.task-load"]
+host_packages = []
+
+[[providers]]
+field = "clock"
+service = "std/clock::Clock"
+required_contract = "1.0"
+provider_contract = "1.0"
+provider = "seseragi/runtime-bun#clock"
+package_version = "0.62.31"
+package_source = "toolchain:seseragi/runtime-bun@0.62.31"
+package_digest = "sha256:8237aa2d4468dbd239df3feb2c0e6bef27d8fa1be975969386417a57e0d5821a"
+artifact_digest = "sha256:9c3afe724bf24b2fdeed6479bdeb40c54a70e15d8e1c262260e256b1b2ee23cc"
+backend = "typescript"
+backend_abi_major = 1
+target = "bun-process"
+entry_module = "seseragi/runtime-bun/clock"
+entry_export = "provider"
+runtime_features = ["foreign.task-load"]
+host_packages = []
+
+[[providers]]
+field = "fileSystem"
+service = "std/fs::FileSystem"
+required_contract = "1.1"
+provider_contract = "1.1"
+provider = "seseragi/runtime-bun#filesystem"
+package_version = "0.62.31"
+package_source = "toolchain:seseragi/runtime-bun@0.62.31"
+package_digest = "sha256:8237aa2d4468dbd239df3feb2c0e6bef27d8fa1be975969386417a57e0d5821a"
+artifact_digest = "sha256:dc3c79d83a56c5bf20883ea95f2cfddc11fa6a555c1a1871c72d61a38102d583"
+backend = "typescript"
+backend_abi_major = 1
+target = "bun-process"
+entry_module = "seseragi/runtime-bun/filesystem"
+entry_export = "provider"
+runtime_features = ["foreign.task-load"]
+host_packages = []
+
+[[providers]]
+field = "httpServer"
+service = "std/http/server::HttpServer"
+required_contract = "1.0"
+provider_contract = "1.0"
+provider = "seseragi/runtime-bun#http-server"
+package_version = "0.62.31"
+package_source = "toolchain:seseragi/runtime-bun@0.62.31"
+package_digest = "sha256:8237aa2d4468dbd239df3feb2c0e6bef27d8fa1be975969386417a57e0d5821a"
+artifact_digest = "sha256:d68663f9c1359e1b492cc91b3c650a5c426ed3bb3e661a702ce041c087f752c7"
+backend = "typescript"
+backend_abi_major = 1
+target = "bun-process"
+entry_module = "seseragi/runtime-bun/http-server"
+entry_export = "provider"
+runtime_features = ["foreign.task-load"]
+host_packages = []
