@@ -314,9 +314,21 @@ h1 {
 .w-95 { width: 95%; }
 .w-100 { width: 100%; }
 
+.search-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin: -6px 0 22px;
+}
+
+.search-field { margin: 0; }
+
+.search-bar .btn { min-height: 46px; padding-inline: 22px; }
+
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(180px, 0.7fr) auto;
+  grid-template-columns: minmax(180px, 280px) auto;
   gap: 12px;
   align-items: end;
   margin-bottom: 16px;
@@ -710,7 +722,7 @@ legend { padding: 0; }
   .nav-link { padding: 8px 12px; }
   .main { padding: 24px 16px 72px; }
   .page-head { flex-direction: column; align-items: stretch; }
-  .grid-2, .facts, .filters, .detail { grid-template-columns: 1fr; }
+  .search-bar, .grid-2, .facts, .filters, .detail { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .stat { padding: 12px 10px 10px; border-radius: 14px; }
   .stat > span { font-size: 0.7rem; }
@@ -860,7 +872,7 @@ legend { padding: 0; }
 
 @media print {
   body, .sheet { background: white; }
-  .rail, .skip, .no-print, .day-nav, .tool-row, .filters, .chips, .stats, .btn { display: none !important; }
+  .rail, .skip, .no-print, .day-nav, .tool-row, .search-bar, .filters, .chips, .stats, .btn { display: none !important; }
   .app { display: block; }
   .main { padding: 0; max-width: none; }
   .entry, .band, .zone, .visit { break-inside: avoid; }

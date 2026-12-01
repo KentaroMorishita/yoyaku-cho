@@ -88,15 +88,15 @@ fn stats date: String -> rows: Array<booking.Reservation> -> html.Html<Unit> =
   ]}
 
 fn searchField value: String -> html.Html<Unit> =
-  html.div { class: "field", children: [
-    html.label { class: "label", htmlFor: "q", children: "名前・電話" },
+  html.div { class: "field search-field", children: [
+    html.label { class: "label", htmlFor: "q", children: "名前・電話・申し送り" },
     html.input {
       id: "q",
       name: "q",
       class: "control",
       inputType: "search",
       value: value,
-      placeholder: "高橋、090",
+      placeholder: "高橋、090、アレルギー",
       autoComplete: "off"
     }
   ]}
@@ -231,8 +231,14 @@ pub fn ledger
   do {
     create <- render.link "btn btn-primary" "/reservations/new" "新しい予約"
     clear <- render.link "btn btn-ghost" "/" "条件をクリア"
-    form <- render.getForm "filters" "/" [
+    search <- render.getForm "search-bar" "/" [
       searchField filters.q,
+      render.hidden "status" filters.status,
+      render.hidden "date" filters.date,
+      render.hidden "sort" filters.sort,
+      render.submit "btn btn-primary" "検索"
+    ]
+    form <- render.getForm "filters" "/" [
       dateFilter filters.date,
       render.hidden "status" filters.status,
       html.div { class: "filter-actions", children: [
@@ -249,6 +255,7 @@ pub fn ledger
     historyBlocks <- dayBlocks (reverse (booking.days history)) history today
     render.document render.Book today (heading + " · 予約帖") (stack [
       [pageHead "台帳" heading lede create],
+      [search],
       noticeBox filters.notice,
       clockAlert today,
       brokenAlert broken,

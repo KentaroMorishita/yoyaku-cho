@@ -501,7 +501,8 @@ pub fn matches q: String -> statusKey: String -> date: String -> row: Reservatio
   let folded = text.caseFold q
   let nameHit = text.contains folded (text.caseFold row.guestName)
   let phoneHit = text.contains folded (text.caseFold row.phone)
-  let queryOk = q == "" || nameHit || phoneHit
+  let noteHit = text.contains folded (text.caseFold row.note)
+  let queryOk = q == "" || nameHit || phoneHit || noteHit
   let statusOk = statusKey == "" || statusKey == status.key row.status
   let dateOk = date == "" || date == row.visitDate
   queryOk && statusOk && dateOk
