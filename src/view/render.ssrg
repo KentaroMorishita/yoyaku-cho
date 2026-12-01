@@ -272,7 +272,13 @@ fn skipLink -> html.Html<Unit> =
     Left _ -> html.span { hidden: True, children: "" }
   }
 
-fn rail
+fn brandMark home: html.WebUrl -> html.Html<Unit> =
+  html.a { class: "brand", href: home, children: [
+    html.span { class: "mark", children: "予約帖" },
+    html.span { class: "mark-sub", children: time.venue () }
+  ]}
+
+fn mast
   home: html.WebUrl
   -> ledger: html.Html<Unit>
   -> board: html.Html<Unit>
@@ -281,19 +287,10 @@ fn rail
   -> create: html.Html<Unit>
   -> today: String
   -> html.Html<Unit> =
-  html.aside { class: "rail", children: [
-    html.a { class: "brand", href: home, children: [
-      html.span { class: "mark", children: "予約帖" },
-      html.span { class: "mark-sub", children: "予約管理" }
-    ]},
+  html.header { class: "mast", children: [
+    brandMark home,
     html.nav { class: "nav", ariaLabel: "主要", children: [ledger, board, week, kitchen, create] },
-    html.div { class: "venue", children: [
-      html.strong { children: time.venue () },
-      html.p { children: ints.format (time.capacity ()) + "席" },
-      html.p { children: "昼 11:30–15:00" },
-      html.p { children: "夜 17:30–22:00" },
-      html.p { class: "today-line", children: "本日 " + time.dayHeading today today }
-    ]}
+    html.p { class: "mast-today", children: "本日 " + time.dayHeading today today + " · " + ints.format (time.capacity ()) + "席" }
   ]}
 
 pub fn document
@@ -348,6 +345,6 @@ fn frame
   if sheet then
     html.div { class: "app sheet", children: html.main { id: "main", class: "main", children: main } }
   else html.div { class: "app", children: [
-    rail home ledger board week kitchen create today,
-    html.div { class: "main-wrap", children: html.main { id: "main", class: "main", children: main } }
+    mast home ledger board week kitchen create today,
+    html.main { id: "main", class: "main", children: main }
   ]}
