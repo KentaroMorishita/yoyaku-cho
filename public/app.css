@@ -352,16 +352,20 @@ fieldset {
   min-inline-size: 0;
 }
 
-.field { margin: 0 0 14px; min-width: 0; max-width: 100%; }
+.field { margin: 0 0 18px; min-width: 0; max-width: 100%; }
 
 .command .field { flex: 1 1 12rem; margin: 0; min-width: 0; max-width: 100%; }
 
 .label, legend.label {
   display: block;
-  margin-bottom: 6px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 0;
+  float: none;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
+  line-height: 1.4;
 }
 
 .control, textarea.control {
@@ -376,21 +380,52 @@ fieldset {
   background: var(--surface);
 }
 
-/* iOS Safari の date は、幅を指定しても中身の幅まで広がる。appearance を外して親の幅に収める。 */
+input.control { line-height: 40px; }
+
+/* iOS Safari の date は appearance を外すと内側の行が上に寄る。高さと余白は他の入力欄に合わせる。 */
 input.control[type="date"] {
   -webkit-appearance: none;
   appearance: none;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  line-height: 40px;
 }
 
 input.control[type="date"]::-webkit-date-and-time-value {
+  display: flex;
+  align-items: center;
   min-width: 0;
+  min-height: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  line-height: 40px;
   text-align: left;
 }
 
 input.control[type="date"]::-webkit-datetime-edit,
-input.control[type="date"]::-webkit-datetime-edit-fields-wrapper {
+input.control[type="date"]::-webkit-datetime-edit-fields-wrapper,
+input.control[type="date"]::-webkit-datetime-edit-text {
+  display: flex;
+  align-items: center;
   min-width: 0;
+  min-height: 40px;
+  height: 40px;
+  margin: 0;
   padding: 0;
+  line-height: 40px;
+}
+
+input.control[type="date"]::-webkit-datetime-edit-year-field,
+input.control[type="date"]::-webkit-datetime-edit-month-field,
+input.control[type="date"]::-webkit-datetime-edit-day-field {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  line-height: 40px;
 }
 
 textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
@@ -403,9 +438,14 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 
 .control.is-invalid, .field.is-invalid .control { border-color: var(--danger); }
 
-.hint, .field-error { margin-top: 6px; font-size: 12px; }
+.hint, .field-error { margin: 8px 0 0; font-size: 12px; line-height: 1.45; }
 
 .hint { color: var(--muted); }
+
+/* 席の説明は欄の外にある。ボタンとの間、次の見出しとの間を、欄の中の説明文と同じにする。 */
+.field:has(+ .hint) { margin-bottom: 0; }
+
+.field + .hint { margin: 8px 0 18px; }
 
 .field-error { color: var(--no-ink); }
 
@@ -823,25 +863,60 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 
 .choices, .slots { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.choice { position: relative; }
+.choices:has(.is-number),
+.choices:has(.choice-left),
+.slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 28rem;
+}
+
+.choices:not(:has(.is-number)):not(:has(.choice-left)) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  max-width: 24rem;
+}
+
+.choice { position: relative; min-width: 0; }
 
 .choice input { position: absolute; opacity: 0; }
 
 .choice-face {
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
-  min-width: 52px;
-  min-height: 42px;
-  padding: 7px 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 52px;
+  padding: 6px 4px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
+  text-align: center;
 }
 
-.choice-time { font-weight: 500; }
+.choice-face.is-number {
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+}
 
-.choice-left { color: var(--muted); font-size: 11px; }
+.choice-time { font-weight: 500; line-height: 1.3; }
+
+.choice-left { color: var(--muted); font-size: 11px; line-height: 1.3; }
+
+.choices:has(.choice-left) .choice-face { padding: 6px 2px; }
+
+.choices:has(.choice-left) .choice-time,
+.choices:has(.choice-left) .choice-left {
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
 
 .choice input:checked + .choice-face {
   border-color: var(--accent);
@@ -854,9 +929,19 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 
 .choice-face.is-full { opacity: 0.45; }
 
-.slot-heading { margin: 8px 0; color: var(--muted); font-size: 12px; letter-spacing: 0.04em; }
+.slot-heading {
+  margin: 18px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+}
 
-.form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 8px 0 16px; }
+fieldset.field > legend + .slot-heading { margin-top: 0; }
+
+fieldset.field > .field-error + .slot-heading { margin-top: 8px; }
+
+.form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 4px 0 16px; }
 
 .detail { display: grid; grid-template-columns: 1.3fr 0.8fr; gap: 16px; align-items: start; }
 
@@ -1137,6 +1222,14 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
   .folio, .page-head, .detail, .grid-2, .prep-line { display: block; }
 
   .page-head .btn, .folio .btn-primary { width: 100%; margin-top: 12px; }
+
+  .form-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: 4px;
+  }
+
+  .form-actions .btn { width: 100%; height: 44px; }
 
   .metric-grid, .stats, .week { grid-template-columns: 1fr 1fr; }
 
