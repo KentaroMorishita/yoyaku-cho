@@ -10,6 +10,9 @@ pub type Place =
   | Book
   | Composer
   | Board
+  | Week
+  | Kitchen
+  | Guest
   | Sheet
 
 fn step
@@ -91,6 +94,9 @@ fn isBook place: Place -> Bool =
     Book -> True
     Composer -> False
     Board -> False
+    Week -> False
+    Kitchen -> False
+    Guest -> False
     Sheet -> False
   }
 
@@ -99,6 +105,9 @@ fn isComposer place: Place -> Bool =
     Composer -> True
     Book -> False
     Board -> False
+    Week -> False
+    Kitchen -> False
+    Guest -> False
     Sheet -> False
   }
 
@@ -107,6 +116,31 @@ fn isBoard place: Place -> Bool =
     Board -> True
     Book -> False
     Composer -> False
+    Week -> False
+    Kitchen -> False
+    Guest -> False
+    Sheet -> False
+  }
+
+fn isWeek place: Place -> Bool =
+  match place {
+    Week -> True
+    Book -> False
+    Composer -> False
+    Board -> False
+    Kitchen -> False
+    Guest -> False
+    Sheet -> False
+  }
+
+fn isKitchen place: Place -> Bool =
+  match place {
+    Kitchen -> True
+    Book -> False
+    Composer -> False
+    Board -> False
+    Week -> False
+    Guest -> False
     Sheet -> False
   }
 
@@ -116,6 +150,9 @@ fn isSheet place: Place -> Bool =
     Book -> False
     Composer -> False
     Board -> False
+    Week -> False
+    Kitchen -> False
+    Guest -> False
   }
 
 pub fn meterOf used: Int -> cap: Int -> html.Html<Unit> = {
@@ -239,6 +276,8 @@ fn rail
   home: html.WebUrl
   -> ledger: html.Html<Unit>
   -> board: html.Html<Unit>
+  -> week: html.Html<Unit>
+  -> kitchen: html.Html<Unit>
   -> create: html.Html<Unit>
   -> today: String
   -> html.Html<Unit> =
@@ -247,7 +286,7 @@ fn rail
       html.span { class: "mark", children: "予約帖" },
       html.span { class: "mark-sub", children: "予約管理" }
     ]},
-    html.nav { class: "nav", ariaLabel: "主要", children: [ledger, board, create] },
+    html.nav { class: "nav", ariaLabel: "主要", children: [ledger, board, week, kitchen, create] },
     html.div { class: "venue", children: [
       html.strong { children: time.venue () },
       html.p { children: ints.format (time.capacity ()) + "席" },
@@ -266,6 +305,8 @@ pub fn document
   let book = isBook place
   let composer = isComposer place
   let board = isBoard place
+  let week = isWeek place
+  let kitchen = isKitchen place
   let sheet = isSheet place
   do {
     css <- html.parseWebUrl "/assets/app.css"
@@ -273,6 +314,8 @@ pub fn document
     home <- html.parseWebUrl "/"
     ledger <- navLink "/" "台帳" book
     todayLink <- navLink "/today" "今日" board
+    weekLink <- navLink "/week" "週" week
+    kitchenLink <- navLink "/prep" "仕込み" kitchen
     create <- navLink "/reservations/new" "新しい予約" composer
     Right (html.html { lang: "ja", children: [
       html.head { children: [
@@ -285,7 +328,7 @@ pub fn document
       ]},
       html.body { class: if sheet then "sheet" else "", children: [
         skipLink (),
-        frame home ledger todayLink create today sheet main
+        frame home ledger todayLink weekLink kitchenLink create today sheet main
       ]}
     ]})
   }
@@ -295,6 +338,8 @@ fn frame
   home: html.WebUrl
   -> ledger: html.Html<Unit>
   -> board: html.Html<Unit>
+  -> week: html.Html<Unit>
+  -> kitchen: html.Html<Unit>
   -> create: html.Html<Unit>
   -> today: String
   -> sheet: Bool
@@ -303,6 +348,6 @@ fn frame
   if sheet then
     html.div { class: "app sheet", children: html.main { id: "main", class: "main", children: main } }
   else html.div { class: "app", children: [
-    rail home ledger board create today,
+    rail home ledger board week kitchen create today,
     html.div { class: "main-wrap", children: html.main { id: "main", class: "main", children: main } }
   ]}

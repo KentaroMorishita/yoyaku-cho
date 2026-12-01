@@ -260,6 +260,9 @@ pub let tests: test.Test =
     test.test "長すぎる申し送り" (test.equal True (failedWith booking.NoteTooLong longNote)),
     test.test "電話番号の桁" (test.equal True (failedWith booking.PhoneInvalid (shortPhone ()))),
     test.test "検索は名前の一部に合う" (test.equal 1 (arrays.length visible)),
+    test.test "検索はハイフンなしの電話にも合う" (test.equal 1 (arrays.length (
+      booking.visible "0900000" "" "" [named "高橋"]
+    ))),
     test.test "検索は申し送りの一部に合う" (test.equal 1 (arrays.length (
       booking.visible "えび" "" "" [booking.Reservation {
         id: 9,
@@ -339,6 +342,33 @@ pub let tests: test.Test =
       failedWith (booking.ZoneTooSmall (5, 4)) (
         booking.validateCreate (withSeat "5" "1130" "counter") today 0 []
       )
+    )),
+    test.test "週は7日" (test.equal 7 (arrays.length (booking.week "2026-11-30" rows))),
+    test.test "週の初日のピークは12" (test.equal 12 (
+      match (booking.week "2026-11-30" rows)[0] {
+        Just brief -> brief.peak
+        Nothing -> 0
+      }
+    )),
+    test.test "仕込みは席を使う予約だけ" (test.equal 4 (
+      arrays.length (booking.forKitchen "2026-11-30" (arrays.append [row 9 2 690 90 status.Cancelled "2026-11-30"] rows))
+    )),
+    test.test "仕込みの人数" (test.equal 14 (booking.partyTotal (booking.forKitchen "2026-11-30" rows))),
+    test.test "同じ番号は日付の新しい順" (test.equal 9 (
+      match (booking.phoneBook "09000000000" (arrays.append [row 9 2 690 90 status.Confirmed "2026-12-02"] rows))[0] {
+        Just row -> row.id
+        Nothing -> 0
+      }
+    )),
+    test.test "来店回数は着席だけ" (test.equal 1 (
+      booking.counted "09000000000" status.Seated (arrays.append [row 9 2 690 90 status.Seated "2026-11-29"] rows)
+    )),
+    test.test "よくある席は窓側" (test.equal "window" (
+      booking.usualSeat [
+        placed 1 2 690 "window",
+        placed 2 2 720 "window",
+        placed 3 2 750 "counter"
+      ]
     )),
     test.test "知らない席" (test.equal True (
       failedWith booking.SeatUnknown (

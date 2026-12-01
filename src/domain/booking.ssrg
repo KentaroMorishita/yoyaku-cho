@@ -499,10 +499,12 @@ fn sortKey row: Reservation -> String =
 
 pub fn matches q: String -> statusKey: String -> date: String -> row: Reservation -> Bool = {
   let folded = text.caseFold q
+  let digits = phoneKey q
   let nameHit = text.contains folded (text.caseFold row.guestName)
   let phoneHit = text.contains folded (text.caseFold row.phone)
+  let digitHit = digits != "" && text.contains digits (phoneKey row.phone)
   let noteHit = text.contains folded (text.caseFold row.note)
-  let queryOk = q == "" || nameHit || phoneHit || noteHit
+  let queryOk = q == "" || nameHit || phoneHit || digitHit || noteHit
   let statusOk = statusKey == "" || statusKey == status.key row.status
   let dateOk = date == "" || date == row.visitDate
   queryOk && statusOk && dateOk
@@ -628,3 +630,51 @@ fn orderKey mode: String -> row: Reservation -> String =
 
 pub fn ordered mode: String -> rows: Array<Reservation> -> Array<Reservation> =
   arrays.sortBy (\row: Reservation -> orderKey mode row) rows
+
+pub struct DayBrief {
+  pub date: String,
+  pub parties: Int,
+  pub peak: Int
+}
+
+fn dayBrief date: String -> rows: Array<Reservation> -> DayBrief =
+  DayBrief {
+    date: date,
+    parties: partyCount date rows,
+    peak: peakSeats date rows
+  }
+
+fn weekOffsets -> Array<Int> = [0, 1, 2, 3, 4, 5, 6]
+
+pub fn week start: String -> rows: Array<Reservation> -> Array<DayBrief> =
+  if start == "" then []
+  else map (\delta: Int -> dayBrief (time.shiftDate start delta) rows) (weekOffsets ())
+
+pub fn forKitchen date: String -> rows: Array<Reservation> -> Array<Reservation> =
+  arrays.filter (\row: Reservation -> status.holds row.status) (onDate date rows)
+
+fn addParty total: Int -> row: Reservation -> Int = total + row.partySize
+
+pub fn partyTotal rows: Array<Reservation> -> Int = reduce 0 addParty rows
+
+pub fn phoneBook key: String -> rows: Array<Reservation> -> Array<Reservation> =
+  arrays.sortBy newest (arrays.filter (\row: Reservation -> key != "" && phoneKey row.phone == key) rows)
+
+pub fn counted key: String -> bookingStatus: status.Status -> rows: Array<Reservation> -> Int =
+  arrays.length (arrays.filter (\row: Reservation ->
+    key != "" && phoneKey row.phone == key && row.status == bookingStatus
+  ) rows)
+
+fn seatRank key: String -> rows: Array<Reservation> -> String = {
+  let n = arrays.length (arrays.filter (\row: Reservation -> row.seat == key) rows)
+  pad4 (1000 - n) + key
+}
+
+pub fn usualSeat rows: Array<Reservation> -> String = {
+  let named = arrays.filter (\row: Reservation -> row.seat != "") rows
+  let keys = maps.keys (arrays.groupBy (\row: Reservation -> row.seat) named)
+  match (arrays.sortBy (\key: String -> seatRank key named) keys)[0] {
+    Just key -> key
+    Nothing -> ""
+  }
+}

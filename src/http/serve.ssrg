@@ -25,6 +25,9 @@ type Route =
   | Home
   | Board
   | Print
+  | Week
+  | Prep
+  | Guest String
   | Export
   | CreateForm
   | Create
@@ -36,6 +39,7 @@ type Route =
   | Delete Int
   | Styles
   | Icon
+  | Keys
   | Font String
   | Missing
 
@@ -58,6 +62,8 @@ fn getRoute parts: Array<String> -> Route = {
   let third = part parts 2
   if count == 0 then Home
   else if count == 1 && first == "today" then Board
+  else if count == 1 && first == "week" then Week
+  else if count == 1 && first == "prep" then Prep
   else if count == 1 && first == "print" then Print
   else if count == 1 && first == "export.csv" then Export
   else if count == 1 && first == "favicon.ico" then Icon
@@ -67,7 +73,9 @@ fn getRoute parts: Array<String> -> Route = {
       Just id -> Detail id
       Nothing -> Missing
     }
+  else if count == 2 && first == "guests" then Guest second
   else if count == 2 && first == "assets" && second == "app.css" then Styles
+  else if count == 2 && first == "assets" && second == "keys.js" then Keys
   else if count == 2 && first == "assets" && second == "favicon.svg" then Icon
   else if count == 3 && first == "reservations" then
     match parseId second {
@@ -157,7 +165,7 @@ fn fallback -> server.HttpServerResponse =
 effect fn painted tree: Either<html.HtmlBuildError, html.Html<Unit>> -> String
   fails String = do {
   page <- effects.fromEither tree |> effects.mapError (\error: html.HtmlBuildError -> show error)
-  effects.succeed (html.renderDocument page)
+  effects.succeed (text.replaceAll "</body>" "<script src=\"/assets/keys.js\"></script></body>" (html.renderDocument page))
 }
 
 effect fn readText relative: String -> String
@@ -526,6 +534,55 @@ effect fn font name: String -> server.HttpServerResponse
     }
   }
 
+fn focusDate request: server.HttpServerRequest -> now: String -> String =
+  match time.canonicalDate (filtersOf request).date {
+    Just iso -> iso
+    Nothing -> now
+  }
+
+effect fn showWeek database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  body <- painted (pages.weekPage now (focusDate request now) rows)
+  effects.succeed (htmlResponse 200 body)
+}
+
+effect fn showPrep database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  body <- painted (pages.prepPage now (focusDate request now) rows)
+  effects.succeed (htmlResponse 200 body)
+}
+
+effect fn showGuest database: sqlite.Database -> phone: String -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  let key = booking.phoneKey phone
+  let length = text.lengthScalars key
+  if length < 10 || length > 13 then missingPage now
+  else do {
+    body <- painted (pages.guestPage now key rows)
+    effects.succeed (htmlResponse 200 body)
+  }
+}
+
+effect fn keyScript -> server.HttpServerResponse
+  with fileSystem: fs.FileSystem
+  fails String = do {
+  body <- readText "public/keys.js"
+  effects.succeed (server.textResponse 200 [
+    server.header "content-type" "text/javascript; charset=utf-8",
+    server.header "cache-control" "no-cache",
+    server.header "x-content-type-options" "nosniff"
+  ] body)
+}
+
 effect fn answer database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
   with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem, process: process.Process, childProcesses: child.ChildProcesses
   fails String = {
@@ -535,6 +592,9 @@ effect fn answer database: sqlite.Database -> request: server.HttpServerRequest 
     Home -> showLedger database request
     Board -> showBoard database request
     Print -> showSheet database request
+    Week -> showWeek database request
+    Prep -> showPrep database request
+    Guest phone -> showGuest database phone
     Export -> exportCsv database request
     CreateForm -> showCreate database
     Create -> saveCreate database request
@@ -546,6 +606,7 @@ effect fn answer database: sqlite.Database -> request: server.HttpServerRequest 
     Delete id -> remove database id
     Styles -> stylesheet ()
     Icon -> icon ()
+    Keys -> keyScript ()
     Font name -> font name
     Missing -> do {
       now <- today.civilToday ()

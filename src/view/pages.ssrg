@@ -240,6 +240,7 @@ pub fn ledger
     ]
     form <- render.getForm "filters" "/" [
       dateFilter filters.date,
+      render.hidden "q" filters.q,
       render.hidden "status" filters.status,
       html.div { class: "filter-actions", children: [
         render.submit "btn btn-primary" "絞り込む",
@@ -657,13 +658,20 @@ pub fn detail
   edit <- editLink row
   remove <- render.link "danger-link" ("/reservations/" + ints.format row.id + "/delete") "この予約を削除"
   visits <- render.collect (map (\item: booking.Reservation -> visitLink today item) history)
+  guest <- guestAnchor row
   render.document render.Book today (row.guestName + " · 予約帖") (stack [
     [detailHead today row back],
     noticeBox notice,
     if problem == "" then [] else [alert problem],
     [detailLayout row transitions edit remove],
-    [historyPanel today row visits]
+    [historyPanel today row visits guest]
   ])
+}
+
+fn guestAnchor row: booking.Reservation -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let key = booking.phoneKey row.phone
+  if key == "" then Right (html.span { hidden: True, children: "" })
+  else render.link "text-link" ("/guests/" + key) "この番号の来店をまとめて見る"
 }
 
 fn deleteHead today: String -> row: booking.Reservation -> back: html.Html<Unit> -> html.Html<Unit> = {
@@ -793,9 +801,11 @@ fn historyPanel
   today: String
   -> row: booking.Reservation
   -> visits: Array<html.Html<Unit>>
+  -> guest: html.Html<Unit>
   -> html.Html<Unit> =
   html.section { class: "panel pad history", children: stack [
     [html.h2 { children: "同じ電話番号の来店" }],
+    [html.p { class: "history-more", children: guest }],
     cautionLine row,
     historyBody visits
   ]}
@@ -950,6 +960,173 @@ pub fn sheet
       if arrays.length visible == 0 then
         [emptyState "書き出す予約はありません" "条件を変えて、台帳から開き直してください。" back]
       else blocks
+    ])
+  }
+}
+
+fn dayMark mark: String -> html.Html<Unit> =
+  html.span { class: "kicker", children: mark }
+
+fn dayTitleText today: String -> brief: booking.DayBrief -> html.Html<Unit> =
+  html.strong { children: time.dayHeading brief.date today }
+
+fn dayParties brief: booking.DayBrief -> html.Html<Unit> =
+  html.span { class: "day-count", children: ints.format brief.parties + "組" }
+
+fn dayPeak brief: booking.DayBrief -> html.Html<Unit> =
+  html.span { class: "quiet", children: "ピーク " + ints.format brief.peak + "名" }
+
+fn dayLink
+  target: html.WebUrl
+  -> tone: String
+  -> mark: String
+  -> today: String
+  -> brief: booking.DayBrief
+  -> html.Html<Unit> =
+  html.a { class: tone, href: target, children: [
+    dayMark mark,
+    dayTitleText today brief,
+    dayParties brief,
+    dayPeak brief,
+    render.meterOf brief.peak (time.capacity ())
+  ]}
+
+fn dayCard today: String -> brief: booking.DayBrief -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  target <- html.parseWebUrl ("/?date=" + brief.date)
+  let todayMark = today != "" && brief.date == today
+  let tone = if todayMark then "day-card is-today" else "day-card"
+  let mark = if todayMark then "今日" else time.weekdayLabel brief.date
+  Right (dayLink target tone mark today brief)
+}
+
+pub fn weekPage
+  today: String
+  -> start: String
+  -> rows: Array<booking.Reservation>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let days = booking.week start rows
+  let known = start != "" && arrays.length days == 7
+  let heading = if known then time.dayHeading start today + "からの7日間" else "週"
+  do {
+    create <- render.link "btn btn-primary" "/reservations/new" "新しい予約"
+    prev <- render.link "day-link" ("/week?date=" + time.shiftDate start (-7)) "前の週"
+    next <- render.link "day-link" ("/week?date=" + time.shiftDate start 7) "次の週"
+    cards <- render.collect (map (\brief: booking.DayBrief -> dayCard today brief) days)
+    render.document render.Week today (heading + " · 予約帖") (stack [
+      [pageHead "週" heading "組数と、その日に同時にいる人数のピークです。日を開くと台帳です。" create],
+      if known then [html.div { class: "week-nav", children: [prev, next] }] else [alert "今日の日付を確認できません。"],
+      [html.div { class: "week", children: cards }]
+    ])
+  }
+}
+
+fn prepClock row: booking.Reservation -> html.Html<Unit> =
+  html.strong { children: time.clock row.startMinute }
+
+fn prepMeta row: booking.Reservation -> html.Html<Unit> =
+  html.span { class: "quiet", children: ints.format row.partySize + "名 · " + seatText row }
+
+fn prepTime row: booking.Reservation -> html.Html<Unit> =
+  html.div { class: "prep-time", children: [prepClock row, prepMeta row] }
+
+fn prepNote row: booking.Reservation -> html.Html<Unit> = {
+  let note = if row.note == "" then "申し送りなし" else row.note
+  let tone = if booking.caution row.note then "prep-note caution" else "prep-note"
+  html.p { class: tone, children: note }
+}
+
+fn prepName row: booking.Reservation -> html.Html<Unit> =
+  html.strong { class: "name", children: row.guestName }
+
+fn prepWho row: booking.Reservation -> html.Html<Unit> =
+  html.div { children: [prepName row, prepNote row] }
+
+fn prepLine row: booking.Reservation -> html.Html<Unit> = {
+  let tone = if booking.caution row.note then "prep-line is-caution" else "prep-line"
+  html.div { class: tone, children: [prepTime row, prepWho row] }
+}
+
+fn allergyLine row: booking.Reservation -> html.Html<Unit> =
+  html.p { children: row.guestName + " · " + time.clock row.startMinute + " · " + row.note }
+
+pub fn prepPage
+  today: String
+  -> focus: String
+  -> rows: Array<booking.Reservation>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let service = booking.forKitchen focus rows
+  let allergic = arrays.filter (\row: booking.Reservation -> booking.caution row.note) service
+  let allergyItems = map allergyLine allergic
+  let allergyBlock = [
+    html.h2 { class: "section-title", children: "アレルギー" },
+    html.div { class: "allergy-list", children: allergyItems }
+  ]
+  let shownAllergy = if arrays.length allergic == 0 then arrays.filter (\node: html.Html<Unit> -> False) allergyBlock else allergyBlock
+  let clock = alert "今日の日付を確認できません。"
+  let clockBlock = if focus == "" then [clock] else arrays.filter (\node: html.Html<Unit> -> False) [clock]
+  let heading = if focus == "" then "仕込み" else time.dayHeading focus today
+  let lede = ints.format (arrays.length service) + "組 · 合計" + ints.format (booking.partyTotal service) + "名。席を確保している予約だけです。"
+  do {
+    back <- render.link "btn btn-ghost no-print" "/today" "今日の埋まりへ"
+    render.document render.Kitchen today (heading + " · 仕込み") (stack [
+      [pageHead "仕込み" heading lede back],
+      clockBlock,
+      [html.div { class: "stats", children: [
+        stat "組数" (ints.format (arrays.length service)) "組",
+        stat "人数" (ints.format (booking.partyTotal service)) "名",
+        stat "アレルギー" (ints.format (arrays.length allergic)) "件"
+      ]}],
+      shownAllergy,
+      [html.h2 { class: "section-title", children: "この日の予約" }],
+      if arrays.length service == 0 then
+        [emptyState "厨房に出す予約はありません" "キャンセルと無断は、席を使わないので載せていません。" back]
+      else [html.div { class: "prep-list", children: map prepLine service }]
+    ])
+  }
+}
+
+fn guestTitle book: Array<booking.Reservation> -> String =
+  match book[0] {
+    Just row -> row.guestName
+    Nothing -> "この番号"
+  }
+
+fn guestPhone book: Array<booking.Reservation> -> key: String -> String =
+  match book[0] {
+    Just row -> row.phone
+    Nothing -> key
+  }
+
+pub fn guestPage
+  today: String
+  -> key: String
+  -> rows: Array<booking.Reservation>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let book = booking.phoneBook key rows
+  let seated = booking.counted key status.Seated rows
+  let cancelled = booking.counted key status.Cancelled rows
+  let noshow = booking.counted key status.NoShow rows
+  let seat = booking.usualSeat book
+  let seatLabel = if seat == "" then "まだ決まっていません" else booking.zoneLabel seat
+  let title = guestTitle book
+  do {
+    back <- render.link "btn btn-ghost" "/" "台帳へ"
+    visits <- render.collect (map (\item: booking.Reservation -> visitLink today item) book)
+    render.document render.Guest today (title + " · 予約帖") (stack [
+      [pageHead "常連" title (guestPhone book key) back],
+      [html.div { class: "stats", children: [
+        stat "来店" (ints.format seated) "回",
+        stat "キャンセル" (ints.format cancelled) "件",
+        stat "無断" (ints.format noshow) "件"
+      ]}],
+      [html.section { class: "guest-seat", children: [
+        html.span { class: "kicker", children: "よくある席" },
+        html.strong { children: seatLabel }
+      ]}],
+      [html.h2 { class: "section-title", children: "来店の記録" }],
+      if arrays.length visits == 0 then
+        [emptyState "この番号の予約はありません" "電話番号の数字が、台帳のものと揃っているか確認してください。" back]
+      else visits
     ])
   }
 }
