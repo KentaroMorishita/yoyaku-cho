@@ -48,14 +48,11 @@ fn fromMaybe date: Maybe<String> -> String =
     Nothing -> ""
   }
 
-fn usable raw: String -> String =
+fn canonical raw: String -> String =
   match time.canonicalDate raw {
     Just iso -> iso
-    Nothing -> "2026-11-30"
+    Nothing -> ""
   }
-
-fn prefer override: String -> clock: String -> String =
-  if override == "" then clock else override
 
 effect fn readOverride -> String
   with process: process.Process
@@ -67,30 +64,29 @@ effect fn readOverride -> String
   }
 }
 
+// 空文字は「今日が不明」。架空の日付へ倒すと、過去の予約を受け付けてしまう。
 pub effect fn civilToday -> String
   with process: process.Process, childProcesses: child.ChildProcesses
   fails Never = do {
   chosen <- readOverride ()
-  clock <- effects.attempt (capture "+%F")
-  match clock {
-    Right raw -> effects.succeed (prefer chosen (usable raw))
-    Left _ -> effects.succeed (prefer chosen "2026-11-30")
+  if chosen != "" then effects.succeed chosen
+  else do {
+    clock <- effects.attempt (capture "+%F")
+    match clock {
+      Right raw -> effects.succeed (canonical raw)
+      Left _ -> effects.succeed ""
+    }
   }
-}
-
-pub effect fn touchClock -> Unit
-  with childProcesses: child.ChildProcesses
-  fails Never = do {
-  _ <- effects.attempt (capture "+%F")
-  effects.succeed ()
 }
 
 pub effect fn stamped -> String
   with childProcesses: child.ChildProcesses
-  fails Never = do {
+  fails String = do {
   result <- effects.attempt (capture "-Iseconds")
   match result {
-    Right value -> effects.succeed value
-    Left _ -> effects.succeed "2026-11-30T00:00:00+09:00"
+    Right value ->
+      if value == "" then effects.fail "時刻を取得できません"
+      else effects.succeed value
+    Left _ -> effects.fail "時刻を取得できません"
   }
 }

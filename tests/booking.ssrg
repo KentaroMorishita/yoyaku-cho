@@ -194,6 +194,20 @@ pub let tests: test.Test =
         Left _ -> False
       }
     )),
+    test.test "仮予約の操作は確定とキャンセル" (test.equal True (
+      match (status.allowed status.Provisional)[0] {
+        Just status.Confirm ->
+          match (status.allowed status.Provisional)[1] {
+            Just status.Cancel -> arrays.length (status.allowed status.Provisional) == 2
+            _ -> False
+          }
+        _ -> False
+      }
+    )),
+    test.test "来店済みに操作はない" (test.equal 0 (arrays.length (status.allowed status.Seated))),
+    test.test "今日が不明なら受け付けない" (test.equal True (
+      failedWith booking.TodayUnknown (booking.validateCreate (draft "2" "1230") "" 0 rows)
+    )),
     test.test "来店済みはキャンセルできない" (test.equal False (status.canEdit status.Seated)),
     test.test "ピークは 12 席" (test.equal 12 (booking.peakSeats today rows)),
     test.test "12:30 の同時人数は 12" (test.equal 12 (booking.seatsUsed today 750 90 0 rows)),

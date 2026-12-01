@@ -100,6 +100,10 @@ h1, h2, p { margin: 0; }
   min-height: 100vh;
 }
 
+.app.sheet {
+  display: block;
+}
+
 .rail {
   position: sticky;
   top: 0;
@@ -563,11 +567,6 @@ fieldset.field {
   border: 0;
 }
 
-fieldset.is-invalid .choice-face {
-  background: #fff8f7;
-  border-color: #d7a3a6;
-}
-
 legend { padding: 0; }
 
 .choices, .slots { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -758,8 +757,13 @@ legend { padding: 0; }
 
 .text-link { color: var(--pine-deep); }
 
-.note-line.is-caution, .visit.is-caution, .caution {
+.note-line.is-caution, .caution {
   color: var(--rose);
+}
+
+.visit.is-caution {
+  color: inherit;
+  box-shadow: inset 3px 0 0 var(--rose);
 }
 
 .caution {
@@ -822,6 +826,9 @@ legend { padding: 0; }
   align-items: center;
 }
 
+.band-time strong,
+.band-time .quiet { display: block; }
+
 .band-count { text-align: right; }
 
 .band-count strong { display: block; }
@@ -838,7 +845,10 @@ legend { padding: 0; }
   border: 0;
 }
 
-.sheet .main { max-width: 880px; }
+.sheet .main {
+  max-width: 880px;
+  margin: 0 auto;
+}
 
 @media (max-width: 860px) {
   .tallies { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -234,7 +234,6 @@ effect fn saveCreate database: sqlite.Database -> request: server.HttpServerRequ
     rows <- store.all database
     match booking.validateCreate draft now 0 rows {
       Left errors -> do {
-        _ <- store.ping database
         body <- painted (pages.editor pages.Creating now draft (booking.errorList (Left errors)) rows)
         effects.succeed (htmlResponse 422 body)
       }
@@ -274,7 +273,6 @@ effect fn afterInsert
       Right _ -> editorPage now pages.Creating draft [booking.Conflict] fresh
     }
   } else do {
-    _ <- store.ping database
     let location = "/reservations/" + ints.format written.id + "?notice=created"
     effects.succeed (redirect location)
   }
@@ -292,7 +290,6 @@ effect fn afterUpdate
     fresh <- store.all database
     explainUpdate now draft id fresh
   } else do {
-    _ <- store.ping database
     let location = "/reservations/" + ints.format id + "?notice=updated"
     effects.succeed (redirect location)
   }
@@ -356,12 +353,10 @@ effect fn saveUpdate database: sqlite.Database -> id: Int -> request: server.Htt
       Nothing -> missingPage now
       Just row ->
         if status.canEdit row.status == False then do {
-          _ <- store.ping database
           body <- painted (pages.locked now row)
           effects.succeed (htmlResponse 422 body)
         } else match booking.validateUpdate draft row.status now row.id rows {
           Left errors -> do {
-            _ <- store.ping database
             body <- painted (pages.editor (pages.Revising id) now draft (booking.errorList (Left errors)) rows)
             effects.succeed (htmlResponse 422 body)
           }
@@ -371,6 +366,26 @@ effect fn saveUpdate database: sqlite.Database -> id: Int -> request: server.Htt
           }
         }
     }
+  }
+}
+
+effect fn explainStatus
+  database: sqlite.Database
+  -> now: String
+  -> id: Int
+  -> seen: booking.Reservation
+  -> action: status.Transition
+  -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  fresh <- store.all database
+  match booking.findById id fresh {
+    Nothing -> missingPage now
+    Just current ->
+      match status.apply current.status action {
+        Left _ -> problemPage now current "その操作は、いまの状態ではできません。"
+        Right _ -> problemPage now seen "ほかの操作と重なったため、状態を変えられませんでした。もう一度開いてください。"
+      }
   }
 }
 
@@ -385,19 +400,13 @@ effect fn change database: sqlite.Database -> id: Int -> request: server.HttpSer
       Nothing -> missingPage now
       Just row ->
         match status.parseTransition actionText {
-          Nothing -> do {
-            _ <- store.ping database
-            problemPage now row "操作を認識できません。"
-          }
+          Nothing -> problemPage now row "操作を認識できません。"
           Just action ->
             match status.apply row.status action {
-              Left _ -> do {
-                _ <- store.ping database
-                problemPage now row "その操作は、いまの状態ではできません。"
-              }
+              Left _ -> problemPage now row "その操作は、いまの状態ではできません。"
               Right next -> do {
-                changes <- store.setStatus database id next
-                if changes == 0 then missingPage now
+                changes <- store.setStatus database id row.status next
+                if changes == 0 then explainStatus database now id row action
                 else effects.succeed (redirect ("/reservations/" + ints.format id + "?notice=" + noticeKey next))
               }
             }
@@ -500,12 +509,8 @@ effect fn font name: String -> server.HttpServerResponse
   with fileSystem: fs.FileSystem
   fails String =
   match fontFile name {
-    Nothing -> do {
-      parsed <- effects.fromEither (path.parse "public/app.css")
-        |> effects.mapError (\error: path.PathError -> "ファイルのパスを解釈できません")
-      _ <- fs.exists parsed |> effects.mapError (\error: fs.FileSystemError -> "ファイルを確認できません")
+    Nothing ->
       effects.succeed (server.textResponse 404 [server.header "content-type" "text/plain; charset=utf-8"] "not found")
-    }
     Just relative -> do {
       body <- readFile relative
       effects.succeed (server.bytesResponse 200 [
@@ -516,87 +521,28 @@ effect fn font name: String -> server.HttpServerResponse
     }
   }
 
-effect fn touch database: sqlite.Database -> Unit
-  with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem, process: process.Process, childProcesses: child.ChildProcesses
-  fails String = do {
-  _ <- process.environment "YOYAKU_PORT"
-    |> effects.mapError (\error: process.ProcessError -> "環境変数を読めません")
-  parsed <- effects.fromEither (path.parse "public/app.css")
-    |> effects.mapError (\error: path.PathError -> "ファイルのパスを解釈できません")
-  _ <- fs.exists parsed |> effects.mapError (\error: fs.FileSystemError -> "ファイルを確認できません")
-  _ <- store.ping database
-  _ <- today.touchClock ()
-  effects.succeed ()
-}
-
 effect fn answer database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
   with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem, process: process.Process, childProcesses: child.ChildProcesses
   fails String = {
   let method = text.toUpper (server.requestMethod request)
   let verb = if method == "HEAD" then "GET" else method
   match route verb (server.requestPath request) {
-    Home -> do {
-      _ <- touch database
-      showLedger database request
-    }
-    Board -> do {
-      _ <- touch database
-      showBoard database request
-    }
-    Print -> do {
-      _ <- touch database
-      showSheet database request
-    }
-    Export -> do {
-      _ <- touch database
-      exportCsv database request
-    }
-    CreateForm -> do {
-      _ <- touch database
-      showCreate database
-    }
-    Create -> do {
-      _ <- touch database
-      saveCreate database request
-    }
-    Detail id -> do {
-      _ <- touch database
-      showDetail database id (filtersOf request).notice
-    }
-    EditForm id -> do {
-      _ <- touch database
-      showEdit database id
-    }
-    Update id -> do {
-      _ <- touch database
-      saveUpdate database id request
-    }
-    Transition id -> do {
-      _ <- touch database
-      change database id request
-    }
-    DeleteForm id -> do {
-      _ <- touch database
-      showDelete database id
-    }
-    Delete id -> do {
-      _ <- touch database
-      remove database id
-    }
-    Styles -> do {
-      _ <- touch database
-      stylesheet ()
-    }
-    Icon -> do {
-      _ <- touch database
-      icon ()
-    }
-    Font name -> do {
-      _ <- touch database
-      font name
-    }
+    Home -> showLedger database request
+    Board -> showBoard database request
+    Print -> showSheet database request
+    Export -> exportCsv database request
+    CreateForm -> showCreate database
+    Create -> saveCreate database request
+    Detail id -> showDetail database id (filtersOf request).notice
+    EditForm id -> showEdit database id
+    Update id -> saveUpdate database id request
+    Transition id -> change database id request
+    DeleteForm id -> showDelete database id
+    Delete id -> remove database id
+    Styles -> stylesheet ()
+    Icon -> icon ()
+    Font name -> font name
     Missing -> do {
-      _ <- touch database
       now <- today.civilToday ()
       missingPage now
     }

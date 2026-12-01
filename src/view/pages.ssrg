@@ -218,13 +218,14 @@ pub fn ledger
   }
   let visible = booking.ordered filters.sort (booking.visible filters.q filters.status dateKey rows)
   let focus = orToday canonical today
-  let upcoming = arrays.filter (\row: booking.Reservation -> row.visitDate >= today) visible
-  let history = arrays.filter (\row: booking.Reservation -> row.visitDate < today) visible
+  let upcoming = if today == "" then visible else arrays.filter (\row: booking.Reservation -> row.visitDate >= today) visible
+  let history = arrays.filter (\row: booking.Reservation -> today != "" && row.visitDate < today) visible
   let heading = if filters.date == "" then "予約" else match canonical {
     Just iso -> time.dayHeading iso today
     Nothing -> "予約"
   }
   let lede = if broken then "日付を確認してください。"
+    else if today == "" then "今日の日付を確認できないため、前後では分けていません。"
     else if filters.date == "" then "これからの予約と、これまでの記録です。"
     else ints.format (arrays.length visible) + "件"
   do {
@@ -249,6 +250,7 @@ pub fn ledger
     render.document render.Book today (heading + " · 予約帖") (stack [
       [pageHead "台帳" heading lede create],
       noticeBox filters.notice,
+      clockAlert today,
       brokenAlert broken,
       statCards broken focus rows,
       [form],
@@ -256,13 +258,16 @@ pub fn ledger
       [html.div { class: "chips", children: statusChips }],
       [html.div { class: "chips", children: sortRow }],
       [html.div { class: "tool-row", children: tools }],
-      ledgerBody filters broken visible rows upcoming upcomingBlocks historyBlocks filteredBlocks create clear
+      ledgerBody filters broken visible rows upcoming upcomingBlocks historyBlocks filteredBlocks create clear today
     ])
   }
 }
 
 fn brokenAlert broken: Bool -> Array<html.Html<Unit>> =
   if broken then [alert "その日付は存在しません。"] else []
+
+fn clockAlert today: String -> Array<html.Html<Unit>> =
+  if today == "" then [alert "今日の日付を確認できません。新しい予約は受け付けていません。"] else []
 
 fn statCards broken: Bool -> focus: String -> rows: Array<booking.Reservation> -> Array<html.Html<Unit>> =
   if broken then [] else [stats focus rows]
@@ -278,8 +283,9 @@ fn ledgerBody
   -> filteredBlocks: Array<html.Html<Unit>>
   -> create: html.Html<Unit>
   -> clear: html.Html<Unit>
+  -> today: String
   -> Array<html.Html<Unit>> =
-  if filters.date != "" then
+  if filters.date != "" || today == "" then
     if arrays.length visible == 0 && broken == False then
       [emptyState "条件に合う予約はありません" "日付や状態を変えるか、条件をクリアしてください。" clear]
     else filteredBlocks
@@ -720,7 +726,7 @@ fn dayNav
   -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
   let previous = time.shiftDate focus (-1)
   let following = time.shiftDate focus 1
-  let todayClass = if filters.date == today then "day-link is-current" else "day-link"
+  let todayClass = if today != "" && filters.date == today then "day-link is-current" else "day-link"
   back <- render.link "day-link" (codec.listPath filters.q filters.status previous filters.sort) "前日"
   current <- render.link todayClass (codec.listPath filters.q filters.status today filters.sort) "今日"
   forward <- render.link "day-link" (codec.listPath filters.q filters.status following filters.sort) "翌日"
@@ -793,7 +799,7 @@ fn bandOf minute: Int -> bands: Array<booking.Band> -> Maybe<booking.Band> =
 fn bandTime slot: time.Slot -> html.Html<Unit> = {
   let label = slot.label
   let length = time.range slot.minute slot.duration
-  html.div { children: [
+  html.div { class: "band-time", children: [
     html.strong { children: label },
     html.span { class: "quiet", children: length }
   ]}
@@ -873,7 +879,7 @@ fn tallyRow date: String -> rows: Array<booking.Reservation> -> Either<html.Html
 fn boardNav focus: String -> today: String -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
   let previous = time.shiftDate focus (-1)
   let following = time.shiftDate focus 1
-  let todayClass = if focus == today then "day-link is-current" else "day-link"
+  let todayClass = if today != "" && focus == today then "day-link is-current" else "day-link"
   back <- render.link "day-link" (codec.boardPath previous) "前日"
   current <- render.link todayClass (codec.boardPath today) "今日"
   forward <- render.link "day-link" (codec.boardPath following) "翌日"
@@ -890,13 +896,14 @@ pub fn board
   -> Either<html.HtmlBuildError, html.Html<Unit>> = {
   let bands = booking.bands focus rows
   let dayRows = booking.onDate focus rows
+  let kicker = if today != "" && focus == today then "今日" else "日付"
   do {
     create <- render.link "btn btn-primary" "/reservations/new" "新しい予約"
     jump <- boardNav focus today
     counts <- tallyRow focus rows
     listed <- dayList today dayRows
     render.document render.Board today (time.dayHeading focus today + " · 予約帖") (stack [
-      [pageHead "今日" (time.dayHeading focus today) "時間帯の埋まり、席の区分、状態の内訳です。" create],
+      [pageHead kicker (time.dayHeading focus today) "時間帯の埋まり、席の区分、状態の内訳です。" create],
       [jump],
       [counts],
       [html.h2 { class: "section-title", children: "昼" }],

@@ -1,5 +1,7 @@
 // 予約の状態と、その状態から許される操作。
-// 画面と保存の両方は、この定義以外の遷移を持たない。
+// 画面と保存の両方は、apply 以外の遷移を持たない。
+
+import * as arrays from "std/array"
 
 pub type Status deriving Eq, Show =
   | Provisional
@@ -84,7 +86,8 @@ pub fn holds status: Status -> Bool =
     NoShow -> False
   }
 
-// 来店前だけ、名前や時間を直せる。
+// 名前や時間を直せるのは、来店前の仮予約と確定だけ。
+// 遷移の有無とは別の規則で、来店済みに操作を足しても編集可にはしない。
 pub fn canEdit status: Status -> Bool =
   match status {
     Provisional -> True
@@ -92,15 +95,6 @@ pub fn canEdit status: Status -> Bool =
     Seated -> False
     Cancelled -> False
     NoShow -> False
-  }
-
-pub fn allowed status: Status -> Array<Transition> =
-  match status {
-    Provisional -> [Confirm, Cancel]
-    Confirmed -> [Seat, Cancel, MarkNoShow]
-    Seated -> []
-    Cancelled -> []
-    NoShow -> []
   }
 
 pub fn guidance status: Status -> String =
@@ -124,3 +118,15 @@ pub fn apply current: Status -> action: Transition -> Either<StatusError, Status
     (Confirmed, MarkNoShow) -> Right NoShow
     _ -> Left (TransitionForbidden (current, action))
   }
+
+fn everyTransition -> Array<Transition> =
+  [Confirm, Seat, Cancel, MarkNoShow]
+
+// ボタンに出す操作は apply が成功するものだけ。遷移表は apply の一箇所。
+pub fn allowed status: Status -> Array<Transition> =
+  arrays.filter (\action: Transition ->
+    match apply status action {
+      Right _ -> True
+      Left _ -> False
+    }
+  ) (everyTransition ())

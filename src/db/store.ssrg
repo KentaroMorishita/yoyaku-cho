@@ -1,4 +1,4 @@
-// SQLite への読み書き。定員の判定はドメイン側で行い、ここは行の保存だけを担う。
+// SQLite への読み書き。定員と状態の最終判定は、書き込みと同じ1文の WHERE に置く。
 
 import * as arrays from "std/array"
 import * as bytes from "std/bytes"
@@ -116,10 +116,40 @@ effect fn readText relative: String -> String
   fs.readTextUtf8 parsed |> effects.mapError (\error: fs.FileTextError -> "ファイルを読めません")
 }
 
-pub effect fn ping database: sqlite.Database -> Unit
+fn runOne sqlText: String -> sqlite.TransactionProgram<sqlite.ExecuteResult> =
+  sqlite.transactionExecute (statement sqlText [])
+
+fn chain
+  program: sqlite.TransactionProgram<sqlite.ExecuteResult>
+  -> rest: Array<String>
+  -> sqlite.TransactionProgram<sqlite.ExecuteResult> =
+  match rest[0] {
+    Nothing -> program
+    Just sqlText -> chain (sqlite.transactionThen program (runOne sqlText)) (arrays.drop 1 rest)
+  }
+
+fn scriptProgram statements: Array<String> -> sqlite.TransactionProgram<sqlite.ExecuteResult> =
+  match statements[0] {
+    Nothing -> runOne "select 1"
+    Just sqlText -> chain (runOne sqlText) (arrays.drop 1 statements)
+  }
+
+fn versionProgram version: Int -> stamp: String -> sqlite.TransactionProgram<sqlite.ExecuteResult> =
+  sqlite.transactionExecute (statement
+    "insert into schema_migrations (version, applied_at) values (?, ?)"
+    [sqlite.intValue version, sqlite.textValue stamp]
+  )
+
+// 判定はトランザクションの外。中では分岐せず、本文と版の記録をまとめて確定する。
+effect fn migrate
+  database: sqlite.Database
+  -> statements: Array<String>
+  -> version: Int
+  -> stamp: String
+  -> Unit
   with sqlite: sqlite.Sqlite
   fails String = do {
-  _ <- sqlite.query database (statement "select 1 as version" []) (sqlite.int "version")
+  _ <- sqlite.transaction database (sqlite.transactionThen (scriptProgram statements) (versionProgram version stamp))
     |> effects.mapError (\error: sqlite.Error -> show error)
   effects.succeed ()
 }
@@ -128,7 +158,7 @@ effect fn runStatements database: sqlite.Database -> statements: Array<String> -
   with sqlite: sqlite.Sqlite
   fails String =
   match statements[0] {
-    Nothing -> ping database
+    Nothing -> effects.succeed ()
     Just sqlText -> do {
       _ <- sqlite.execute database (statement sqlText [])
         |> effects.mapError (\error: sqlite.Error -> show error)
@@ -146,29 +176,21 @@ pub effect fn prepare database: sqlite.Database -> stamp: String -> Unit
   seated <- sqlite.query database (statement "select version as version from schema_migrations where version = ?" [sqlite.intValue 2]) (sqlite.int "version")
     |> effects.mapError (\error: sqlite.Error -> show error)
   _ <- match seated.rows[0] {
-    Just _ -> ping database
-    Nothing -> do {
-      _ <- runStatements database (sqlStatements alter)
-      _ <- sqlite.execute database (statement "insert into schema_migrations (version, applied_at) values (?, ?)" [sqlite.intValue 2, sqlite.textValue stamp])
-        |> effects.mapError (\error: sqlite.Error -> show error)
-      ping database
-    }
+    Just _ -> effects.succeed ()
+    Nothing -> migrate database (sqlStatements alter) 2 stamp
   }
   found <- sqlite.query database (statement "select version as version from schema_migrations where version = ?" [sqlite.intValue 1]) (sqlite.int "version")
     |> effects.mapError (\error: sqlite.Error -> show error)
   match found.rows[0] {
-    Just _ -> ping database
-    Nothing -> do {
-      _ <- sqlite.execute database (statement "insert into schema_migrations (version, applied_at) values (?, ?)" [sqlite.intValue 1, sqlite.textValue stamp])
-        |> effects.mapError (\error: sqlite.Error -> show error)
-      runStatements database (sqlStatements seed)
-    }
+    Just _ -> effects.succeed ()
+    Nothing -> migrate database (sqlStatements seed) 1 stamp
   }
 }
 
 fn selectSql -> String =
   "select id, guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, seat_key, status, created_at from reservations"
 
+// 台帳の画面は全件を一度に描く。保存の可否はこの配列では決めず、各文の WHERE で決め直す。
 pub effect fn all database: sqlite.Database -> Array<booking.Reservation>
   with sqlite: sqlite.Sqlite
   fails String = do {
@@ -294,12 +316,21 @@ pub effect fn update database: sqlite.Database -> id: Int -> proposal: booking.P
   effects.succeed written.changes
 }
 
-pub effect fn setStatus database: sqlite.Database -> id: Int -> bookingStatus: status.Status -> Int
+pub effect fn setStatus
+  database: sqlite.Database
+  -> id: Int
+  -> current: status.Status
+  -> bookingStatus: status.Status
+  -> Int
   with sqlite: sqlite.Sqlite
   fails String = do {
   written <- sqlite.execute database (statement
-    "update reservations set status = ? where id = ?"
-    [sqlite.textValue (status.key bookingStatus), sqlite.intValue id]
+    "update reservations set status = ? where id = ? and status = ?"
+    [
+      sqlite.textValue (status.key bookingStatus),
+      sqlite.intValue id,
+      sqlite.textValue (status.key current)
+    ]
   ) |> effects.mapError (\error: sqlite.Error -> show error)
   effects.succeed written.changes
 }
