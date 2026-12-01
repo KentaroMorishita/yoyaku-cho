@@ -367,6 +367,8 @@ pub let tests: test.Test =
     test.test "来店回数は着席だけ" (test.equal 1 (
       booking.counted "09000000000" status.Seated (arrays.append [row 9 2 690 90 status.Seated "2026-11-29"] rows)
     )),
+    test.test "12時24分は744分" (test.equal 744 (time.minuteOfClock "12:24")),
+    test.test "壊れた時刻は不明" (test.equal (-1) (time.minuteOfClock "25:99")),
     test.test "よくある席は窓側" (test.equal "window" (
       booking.usualSeat [
         placed 1 2 690 "window",

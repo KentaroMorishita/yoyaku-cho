@@ -85,6 +85,28 @@ fn readPart value: String -> Maybe<Int> =
     Left _ -> Nothing
   }
 
+pub fn minuteOfClock value: String -> Int = {
+  let bits = text.split ":" (text.trim value)
+  match bits[0] {
+    Nothing -> -1
+    Just hourText ->
+      match bits[1] {
+        Nothing -> -1
+        Just minuteText ->
+          match readPart hourText {
+            Nothing -> -1
+            Just hour ->
+              match readPart minuteText {
+                Nothing -> -1
+                Just minute ->
+                  if hour < 0 || hour > 23 || minute < 0 || minute > 59 then -1
+                  else hour * 60 + minute
+              }
+          }
+      }
+  }
+}
+
 fn dateParts iso: String -> Maybe<Ymd> = {
   let bits = text.split "-" iso
   match bits[0] {

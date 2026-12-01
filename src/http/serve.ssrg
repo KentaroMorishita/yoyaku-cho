@@ -222,8 +222,9 @@ effect fn showLedger database: sqlite.Database -> request: server.HttpServerRequ
   with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
   fails String = do {
   now <- today.civilToday ()
+  minute <- today.civilMinute ()
   rows <- store.all database
-  body <- painted (pages.ledger now (filtersOf request) rows)
+  body <- painted (pages.ledger now minute (filtersOf request) rows)
   effects.succeed (htmlResponse 200 body)
 }
 
@@ -467,13 +468,14 @@ effect fn showBoard database: sqlite.Database -> request: server.HttpServerReque
   with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
   fails String = do {
   now <- today.civilToday ()
+  minute <- today.civilMinute ()
   rows <- store.all database
   let filters = filtersOf request
   let focus = match time.canonicalDate filters.date {
     Just iso -> iso
     Nothing -> now
   }
-  body <- painted (pages.board now focus rows)
+  body <- painted (pages.board now minute focus rows)
   effects.succeed (htmlResponse 200 body)
 }
 

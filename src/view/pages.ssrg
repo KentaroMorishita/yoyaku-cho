@@ -89,16 +89,20 @@ fn stats date: String -> rows: Array<booking.Reservation> -> html.Html<Unit> =
 
 fn searchField value: String -> html.Html<Unit> =
   html.div { class: "field search-field", children: [
-    html.label { class: "label", htmlFor: "q", children: "名前・電話・申し送り" },
-    html.input {
-      id: "q",
-      name: "q",
-      class: "control",
-      inputType: "search",
-      value: value,
-      placeholder: "名前、電話、申し送り",
-      autoComplete: "off"
-    }
+    html.label { class: "sr-only", htmlFor: "q", children: "名前・電話・申し送り" },
+    html.div { class: "search-box", children: [
+      render.icon "search",
+      html.input {
+        id: "q",
+        name: "q",
+        class: "control",
+        inputType: "search",
+        value: value,
+        placeholder: "名前、電話、申し送り",
+        autoComplete: "off"
+      },
+      html.span { class: "kbd", children: "/" }
+    ]}
   ]}
 
 fn dateFilter value: String -> html.Html<Unit> =
@@ -157,11 +161,34 @@ fn whenBlock row: booking.Reservation -> html.Html<Unit> = {
   ]}
 }
 
+fn seatLabel row: booking.Reservation -> String = {
+  let label = booking.zoneLabel row.seat
+  if label == "" then "指定なし" else label
+}
+
+fn noteCell row: booking.Reservation -> html.Html<Unit> =
+  if row.note == "" then html.span { class: "note", children: "—" }
+  else if booking.caution row.note then html.span { class: "note is-alert", children: row.note }
+  else html.span { class: "note", children: row.note }
+
 fn entryLink target: html.WebUrl -> row: booking.Reservation -> html.Html<Unit> =
   html.a { class: "entry", href: target, children: [
     whenBlock row,
-    guestBlock row,
+    html.span { class: "name", children: row.guestName },
+    html.span { class: "party", children: ints.format row.partySize + "名" },
+    html.span { class: "seat", children: seatLabel row },
+    noteCell row,
     render.badge row.status
+  ]}
+
+fn columnHead -> html.Html<Unit> =
+  html.div { class: "cols", children: [
+    html.span { children: "時間" },
+    html.span { children: "名前" },
+    html.span { children: "人数" },
+    html.span { children: "席" },
+    html.span { children: "申し送り" },
+    html.span { children: "状態" }
   ]}
 
 fn entry row: booking.Reservation -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
@@ -184,7 +211,7 @@ fn dayBlock date: String -> rows: Array<booking.Reservation> -> today: String ->
       html.h2 { children: dayTitle date today },
       html.span { children: ints.format (arrays.length rows) + "件" }
     ]},
-    html.div { class: "ledger", children: entries }
+    html.div { class: "ledger", children: arrays.append entries [columnHead ()] }
   ]})
 }
 
@@ -200,13 +227,35 @@ fn titled title: String -> blocks: Array<html.Html<Unit>> -> Array<html.Html<Uni
 
 fn emptyState title: String -> body: String -> action: html.Html<Unit> -> html.Html<Unit> =
   html.div { class: "empty", children: [
+    html.div { class: "empty-art", children: "" },
     html.h2 { children: title },
     html.p { children: body },
     action
   ]}
 
+fn openSeats date: String -> rows: Array<booking.Reservation> -> Int = {
+  let peak = booking.peakSeats date rows
+  let cap = time.capacity ()
+  if peak > cap then 0 else cap - peak
+}
+
+fn summary date: String -> rows: Array<booking.Reservation> -> html.Html<Unit> =
+  html.section { class: "metrics", children: [
+    html.p { class: "metrics-kicker", children: time.dayHeading date date },
+    html.div { class: "metric-grid", children: [
+      stat "予約" (ints.format (booking.partyCount date rows)) "組",
+      stat "ピーク" (ints.format (booking.peakSeats date rows)) (" / " + ints.format (time.capacity ())),
+      stat "仮予約" (ints.format (booking.provisionalCount date rows)) "件",
+      stat "空き" (ints.format (openSeats date rows)) "席"
+    ]}
+  ]}
+
+fn summaryBlock broken: Bool -> focus: String -> rows: Array<booking.Reservation> -> Array<html.Html<Unit>> =
+  if broken || focus == "" then [] else [summary focus rows]
+
 pub fn ledger
   today: String
+  -> minute: Int
   -> filters: codec.Filters
   -> rows: Array<booking.Reservation>
   -> Either<html.HtmlBuildError, html.Html<Unit>> = {
@@ -224,24 +273,19 @@ pub fn ledger
     Just iso -> time.dayHeading iso today
     Nothing -> "予約"
   }
-  let figures = if focus == "" then "" else
-    ints.format (booking.partyCount focus rows) + "組 · ピーク " +
-    ints.format (booking.peakSeats focus rows) + " / " + ints.format (time.capacity ()) +
-    " · 仮 " + ints.format (booking.provisionalCount focus rows)
   let lede = if broken then "日付を確認してください。"
     else if today == "" then "今日の日付を確認できないため、前後では分けていません。"
-    else if filters.date == "" && filters.q != "" then ints.format (arrays.length visible) + "件\n" + figures
-    else if filters.date == "" then "これからの予約と、これまでの記録です。\n" + figures
-    else ints.format (arrays.length visible) + "件 · " + figures
+    else if filters.q != "" || filters.date != "" then ints.format (arrays.length visible) + "件"
+    else "これからの予約と、これまでの記録です。"
   do {
-    create <- render.link "btn btn-primary" "/reservations/new" "記入"
+    create <- render.link "btn btn-primary" "/reservations/new" "新しい予約"
     clear <- render.link "text-link" "/" "クリア"
     search <- render.getForm "command" "/" [
       searchField filters.q,
       dateFilter filters.date,
       render.hidden "status" filters.status,
       render.hidden "sort" filters.sort,
-      render.submit "btn btn-primary" "表示",
+      render.submit "btn" "表示",
       clear
     ]
     statusChips <- chips filters
@@ -251,9 +295,10 @@ pub fn ledger
     filteredBlocks <- dayBlocks (booking.days visible) visible today
     upcomingBlocks <- dayBlocks (booking.days upcoming) upcoming today
     historyBlocks <- dayBlocks (reverse (booking.days history)) history today
-    tracks <- timeline focus rows
+    tracks <- timeline focus today minute rows
     render.document render.Book today (heading + " · 予約帖") (stack [
       [folio "台帳" heading lede dayJump create],
+      summaryBlock broken focus rows,
       noticeBox filters.notice,
       clockAlert today,
       brokenAlert broken,
@@ -823,7 +868,7 @@ fn folio
   ]}
 
 fn chipNav label: String -> items: Array<html.Html<Unit>> -> html.Html<Unit> =
-  html.nav { class: "chips", ariaLabel: label, children: items }
+  html.nav { class: "segment", ariaLabel: label, children: items }
 
 fn toolNav items: Array<html.Html<Unit>> -> html.Html<Unit> =
   html.div { class: "tool-row", children: items }
@@ -849,10 +894,13 @@ fn shownTracks broken: Bool -> tracks: html.Html<Unit> -> Array<html.Html<Unit>>
 fn pct n: Int -> String =
   if n < 0 then "0" else if n > 100 then "100" else ints.format n
 
+fn weight party: Int -> String =
+  if party >= 7 then " d4" else if party >= 5 then " d3" else if party >= 3 then " d2" else " d1"
+
 fn barClass row: booking.Reservation -> placed: booking.Placed -> String = {
   let base =
     "bar x-" + pct placed.left + " y-" + pct placed.rise +
-    " h-" + pct placed.thick + " w-" + pct placed.width + " " + status.key row.status
+    " h-" + pct placed.thick + " w-" + pct placed.width + " " + status.key row.status + weight row.partySize
   if booking.caution row.note then base + " is-caution" else base
 }
 
@@ -868,9 +916,21 @@ fn barName row: booking.Reservation -> html.Html<Unit> =
 fn barFace row: booking.Reservation -> html.Html<Unit> =
   html.span { class: "bar-face", children: [barClock row, barParty row, barName row] }
 
+fn popName row: booking.Reservation -> html.Html<Unit> =
+  html.strong { children: row.guestName }
+
+fn popMeta row: booking.Reservation -> html.Html<Unit> =
+  html.span { children: time.range row.startMinute row.durationMinute + " · " + ints.format row.partySize + "名 · " + seatLabel row }
+
+fn popNote row: booking.Reservation -> html.Html<Unit> =
+  html.span { children: if row.note == "" then "申し送りなし" else row.note }
+
+fn barPop row: booking.Reservation -> html.Html<Unit> =
+  html.span { class: "bar-pop", children: [popName row, popMeta row, popNote row] }
+
 fn barLink row: booking.Reservation -> placed: booking.Placed -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
   target <- html.parseWebUrl ("/reservations/" + ints.format row.id)
-  Right (html.a { class: barClass row placed, href: target, children: barFace row })
+  Right (html.a { class: barClass row placed, href: target, children: [barFace row, barPop row] })
 }
 
 fn barOf rows: Array<booking.Reservation> -> placed: booking.Placed -> Either<html.HtmlBuildError, html.Html<Unit>> =
@@ -899,8 +959,19 @@ fn trackBox className: String -> bars: Array<html.Html<Unit>> -> html.Html<Unit>
 fn zoneRow seat: String -> className: String -> bars: Array<html.Html<Unit>> -> html.Html<Unit> =
   html.div { class: "zone-row", children: [zoneHead seat, trackBox className bars] }
 
+fn nowMark service: String -> date: String -> today: String -> minute: Int -> html.Html<Unit> = {
+  let open = booking.serviceOpen service
+  let span = booking.serviceSpan service
+  let inside = today != "" && date == today && minute >= open && minute < open + span
+  if inside then
+    html.span { class: "now x-" + pct ((minute - open) * 100 / span), children: html.span { class: "now-tag", children: time.clock minute } }
+  else html.span { hidden: True, children: "" }
+}
+
 fn zoneTrack
   date: String
+  -> today: String
+  -> minute: Int
   -> seat: String
   -> service: String
   -> rows: Array<booking.Reservation>
@@ -909,7 +980,7 @@ fn zoneTrack
   bars <- render.collect (map (\mark: booking.Placed -> barOf rows mark) marks)
   let tone = if service == "夜" then "track night" else "track day"
   let kind = if seat == "" then " open" else " " + seat
-  Right (zoneRow seat (tone + kind) bars)
+  Right (zoneRow seat (tone + kind) (arrays.append [nowMark service date today minute] bars))
 }
 
 fn tick className: String -> label: String -> html.Html<Unit> =
@@ -945,21 +1016,28 @@ fn serviceBody
 
 fn serviceBoard
   date: String
+  -> today: String
+  -> minute: Int
   -> service: String
   -> rows: Array<booking.Reservation>
   -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
-  window <- zoneTrack date "window" service rows
-  inner <- zoneTrack date "inner" service rows
-  counter <- zoneTrack date "counter" service rows
-  open <- zoneTrack date "" service rows
+  window <- zoneTrack date today minute "window" service rows
+  inner <- zoneTrack date today minute "inner" service rows
+  counter <- zoneTrack date today minute "counter" service rows
+  open <- zoneTrack date today minute "" service rows
   let axis = if service == "夜" then nightAxis () else dayAxis ()
   let tone = if service == "夜" then "service night" else "service day"
   Right (html.section { class: tone, children: [serviceTitle service, serviceBody axis window inner counter open] })
 }
 
-fn timeline date: String -> rows: Array<booking.Reservation> -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
-  day <- serviceBoard date "昼" rows
-  night <- serviceBoard date "夜" rows
+fn timeline
+  date: String
+  -> today: String
+  -> minute: Int
+  -> rows: Array<booking.Reservation>
+  -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
+  day <- serviceBoard date today minute "昼" rows
+  night <- serviceBoard date today minute "夜" rows
   Right (html.div { class: "timeline", children: [
     html.p { class: "kicker", children: "席の埋まり" },
     day,
@@ -1065,22 +1143,21 @@ fn dayList today: String -> rows: Array<booking.Reservation> -> Either<html.Html
 
 pub fn board
   today: String
+  -> minute: Int
   -> focus: String
   -> rows: Array<booking.Reservation>
   -> Either<html.HtmlBuildError, html.Html<Unit>> = {
   let dayRows = booking.onDate focus rows
   let kicker = if today != "" && focus == today then "今日" else "日付"
-  let figures =
-    ints.format (booking.partyCount focus rows) + "組 · ピーク " +
-    ints.format (booking.peakSeats focus rows) + " / " + ints.format (time.capacity ())
   do {
-    create <- render.link "btn btn-primary" "/reservations/new" "記入"
+    create <- render.link "btn btn-primary" "/reservations/new" "新しい予約"
     jump <- boardNav focus today
     counts <- tallyRow focus rows
     listed <- dayList today dayRows
-    tracks <- timeline focus rows
+    tracks <- timeline focus today minute rows
     render.document render.Board today (time.dayHeading focus today + " · 予約帖") (stack [
-      [folio kicker (time.dayHeading focus today) figures jump create],
+      [folio kicker (time.dayHeading focus today) "この日の席と予約です。" jump create],
+      [summary focus rows],
       [counts],
       [tracks],
       [html.h2 { class: "section-title", children: "この日の予約" }],

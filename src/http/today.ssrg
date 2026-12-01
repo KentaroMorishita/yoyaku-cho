@@ -79,6 +79,17 @@ pub effect fn civilToday -> String
   }
 }
 
+// 現在時刻。失敗したら -1。日付の上書きとは別に、壁時計の時刻だけを見る。
+pub effect fn civilMinute -> Int
+  with childProcesses: child.ChildProcesses
+  fails Never = do {
+  clock <- effects.attempt (capture "+%H:%M")
+  match clock {
+    Right raw -> effects.succeed (time.minuteOfClock raw)
+    Left _ -> effects.succeed (-1)
+  }
+}
+
 pub effect fn stamped -> String
   with childProcesses: child.ChildProcesses
   fails String = do {

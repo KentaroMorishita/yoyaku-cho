@@ -3,6 +3,7 @@
 import * as arrays from "std/array"
 import * as html from "std/web/html"
 import * as ints from "std/int"
+import * as svg from "std/web/svg"
 import * as status from "self/domain/status"
 import * as time from "self/domain/time"
 
@@ -81,7 +82,52 @@ pub fn hidden name: String -> value: String -> html.Html<Unit> =
   html.input { inputType: "hidden", name: name, value: value }
 
 pub fn badge bookingStatus: status.Status -> html.Html<Unit> =
-  html.span { class: "badge " + status.key bookingStatus, children: status.label bookingStatus }
+  html.span { class: "badge " + status.key bookingStatus, children: [
+    html.span { class: "dot", children: "" },
+    html.span { children: status.label bookingStatus }
+  ]}
+
+fn iconPath name: String -> String =
+  match name {
+    "book" -> "M7 3.5h10a2 2 0 0 1 2 2V20H8.2A2.2 2.2 0 0 0 6 22.2V5.5a2 2 0 0 1 2-2z"
+    "today" -> "M7 3.5v2.5M17 3.5v2.5M4.5 9.5h15M6.5 5.5h11a2 2 0 0 1 2 2v10.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2z"
+    "week" -> "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z"
+    "prep" -> "M8 7h11M8 12h11M8 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"
+    "plus" -> "M12 5v14M5 12h14"
+    "search" -> "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16.5 16.5L20 20"
+    "panel" -> "M4.5 5.5h15v13h-15zM9.5 5.5v13"
+    _ -> "M5 12h14"
+  }
+
+pub fn icon name: String -> html.Html<Unit> =
+  html.span { class: "icon", children: svg.toHtml (svg.svg {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: "1.75",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    children: [svg.path { d: iconPath name }]
+  }) }
+
+fn navCaption label: String -> html.Html<Unit> =
+  html.span { class: "nav-label", children: label }
+
+fn navFace glyph: String -> label: String -> html.Html<Unit> =
+  html.span { class: "nav-face", children: [icon glyph, navCaption label] }
+
+pub fn sideLink href: String -> label: String -> glyph: String -> current: Bool -> Either<html.HtmlBuildError, html.Html<Unit>> = {
+  let className = if current then "nav-link is-current" else "nav-link"
+  do {
+    target <- html.parseWebUrl href
+    marker <- html.attribute "aria-current" "page"
+    let face = navFace glyph label
+    if current then
+      Right (html.a { class: className, href: target, attributes: [marker], children: face })
+    else
+      Right (html.a { class: className, href: target, children: face })
+  }
+}
 
 fn invalid message: Maybe<String> -> Bool =
   match message {
@@ -220,11 +266,23 @@ fn skipLink -> html.Html<Unit> =
 
 fn brandMark home: html.WebUrl -> html.Html<Unit> =
   html.a { class: "brand", href: home, children: [
-    html.span { class: "mark", children: "予約帖" },
-    html.span { class: "mark-sub", children: time.venue () }
+    html.span { class: "logo", children: "予" },
+    html.span { class: "brand-copy", children: [
+      html.span { class: "mark", children: "予約帖" },
+      html.span { class: "mark-sub", children: time.venue () }
+    ]}
   ]}
 
-fn mast
+fn railButton -> html.Html<Unit> =
+  html.label { class: "rail-button", htmlFor: "rail-toggle", children: [
+    icon "panel",
+    html.span { class: "sr-only", children: "サイドバーの幅" }
+  ]}
+
+fn railToggle -> html.Html<Unit> =
+  html.input { id: "rail-toggle", class: "rail-toggle", inputType: "checkbox" }
+
+fn rail
   home: html.WebUrl
   -> ledger: html.Html<Unit>
   -> board: html.Html<Unit>
@@ -233,10 +291,10 @@ fn mast
   -> create: html.Html<Unit>
   -> today: String
   -> html.Html<Unit> =
-  html.header { class: "mast", children: [
-    brandMark home,
+  html.aside { class: "rail", children: [
+    html.div { class: "rail-top", children: [brandMark home, railButton ()] },
     html.nav { class: "nav", ariaLabel: "主要", children: [ledger, board, week, kitchen, create] },
-    html.p { class: "mast-today", children: "本日 " + time.dayHeading today today + " · " + ints.format (time.capacity ()) + "席" }
+    html.p { class: "rail-foot", children: time.dayHeading today today + " · " + ints.format (time.capacity ()) + "席" }
   ]}
 
 pub fn document
@@ -256,11 +314,11 @@ pub fn document
     css <- html.parseWebUrl "/assets/app.css"
     icon <- html.parseWebUrl "/assets/favicon.svg"
     home <- html.parseWebUrl "/"
-    ledger <- navLink "/" "台帳" book
-    todayLink <- navLink "/today" "今日" board
-    weekLink <- navLink "/week" "週" week
-    kitchenLink <- navLink "/prep" "仕込み" kitchen
-    create <- navLink "/reservations/new" "新しい予約" composer
+    ledger <- sideLink "/" "台帳" "book" book
+    todayLink <- sideLink "/today" "今日" "today" board
+    weekLink <- sideLink "/week" "週" "week" week
+    kitchenLink <- sideLink "/prep" "仕込み" "prep" kitchen
+    create <- sideLink "/reservations/new" "新しい予約" "plus" composer
     Right (html.html { lang: "ja", children: [
       html.head { children: [
         html.meta { charSet: "utf-8" },
@@ -272,6 +330,7 @@ pub fn document
       ]},
       html.body { class: if sheet then "sheet" else "", children: [
         skipLink (),
+        railToggle (),
         frame home ledger todayLink weekLink kitchenLink create today sheet main
       ]}
     ]})
@@ -292,6 +351,6 @@ fn frame
   if sheet then
     html.div { class: "app sheet", children: html.main { id: "main", class: "main", children: main } }
   else html.div { class: "app", children: [
-    mast home ledger board week kitchen create today,
-    html.main { id: "main", class: "main", children: main }
+    rail home ledger board week kitchen create today,
+    html.div { class: "workspace", children: html.main { id: "main", class: "main", children: main } }
   ]}
