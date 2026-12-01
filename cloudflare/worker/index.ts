@@ -57,30 +57,22 @@ function publishToday(override: string | undefined) {
   return today
 }
 
-let ready: Promise<void> | undefined
+// 完了した事実だけを残す。未完了の Promise をリクエスト間で共有すると、
+// compatibility_date 2026-12-01 で既定の handle_cross_request_promise_resolution により、
+// 作成したリクエストが終わったあとに待つ側は settle できず失敗する。
+let schemaReady = false
 
 async function ensureSchema(env: Env, today: string) {
-  if (ready !== undefined) {
-    await ready
-    return
-  }
+  if (schemaReady) return
   const stats = freshStats()
-  const pending = (async () => {
-    const environment = host(env.DB, stats)
-    const database = databaseHandle()
-    const stamp = await run(stamped(undefined), environment)
-    if (stamp.kind === "failure") throw new Error(String(stamp.error))
-    const prepared = await run(prepare(database)(stamp.value), environment)
-    if (prepared.kind === "failure") throw new Error(String(prepared.error))
-  })()
-  ready = pending
-  try {
-    await pending
-    console.log(JSON.stringify({ event: "schema", today, ...stats }))
-  } catch (cause) {
-    ready = undefined
-    throw cause
-  }
+  const environment = host(env.DB, stats)
+  const database = databaseHandle()
+  const stamp = await run(stamped(undefined), environment)
+  if (stamp.kind === "failure") throw new Error(String(stamp.error))
+  const prepared = await run(prepare(database)(stamp.value), environment)
+  if (prepared.kind === "failure") throw new Error(String(prepared.error))
+  schemaReady = true
+  console.log(JSON.stringify({ event: "schema", today, ...stats }))
 }
 
 function text(status: number, body: string): Response {
