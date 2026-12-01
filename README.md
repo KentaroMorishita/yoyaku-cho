@@ -48,7 +48,50 @@ seseragi run .
 
 ## 置き場所
 
-このサーバーは起動し続ける Bun のプロセスで、予約は SQLite のファイルに書きます。Vercel の Hobby や Cloudflare の Workers / D1 / Pages の無料枠には、この形のまま載せられません。関数にはファイルの永続化がなく、Workers は Bun でも公式の sqlite プロバイダでもありません。Containers は有料プランです。デプロイ用の設定は置いていません。
+`seseragi run .` は起動し続ける Bun のプロセスで、予約は SQLite のファイルに書きます。このプロセスを Vercel Hobby や Cloudflare の無料枠へ載せる設定はありません。Containers は有料プランです。
+
+同じ Seseragi の Effect を、ローカルの Workers と D1 で動かす確認用の入口が `cloudflare/` にあります。リモートへは出していません。`wrangler deploy` は実行しないでください。`wrangler.jsonc` の `database_id` はローカル専用の置き値です。
+
+## ローカルの Workers と D1
+
+業務の分岐、経路、HTML、SQL の文は Seseragi のままです。TypeScript は次だけです。
+
+- `fetch` の入口と、静的ファイル（`public/`）の配信
+- D1 を Seseragi の sqlite Effect に渡す変換
+- 今日の日付。Workers は子プロセスを起動できないため、`date` の Effect には東京の壁時計を返します
+
+公式の sqlite ドライバは `query` も `execute` も同期です。D1 の Promise をそこへ渡すと、行ではなく Promise を行として扱います。Effect の `environment.sqlite` は最初から非同期なので、D1 はそのサービスとして渡しています。言語の変更は要りません。
+
+生成物の `entry.js` は `bun:sqlite` を読みます。Worker はそれを読まず、`handle` と `prepare` だけを実行します。`@seseragi/runtime/process` は browser 向けの export が無く、`node:process` を読むため、`nodejs_compat` と alias を置いています。ファイルシステムが読むのはマイグレーションと見本の SQL だけで、CSS とフォントはアセットです。
+
+```bash
+export PATH="$HOME/.seseragi/bin:$HOME/.bun/bin:$PATH"
+cd cloudflare
+npm install
+bash build.sh
+npm run dev
+```
+
+`http://127.0.0.1:43125` で開きます。待受は `0.0.0.0` です。Bun 版の 43123 とは別です。`YOYAKU_TODAY` は `wrangler.jsonc` の `2026-12-01` です。初回リクエストで `prepare` がスキーマと見本を入れます。ローカルの D1 は `cloudflare/.wrangler/` に残り、消すと見本から入り直します。
+
+`node probe-batch.cjs` は、予約帖とは別のローカル D1 で `batch` を見ます。二文目が主キーで失敗すると一文目も残りません。`ALTER` と `INSERT` は一つの batch で通ります。これはローカルの miniflare での観察です。本番の D1 には出していません。
+
+定員の `INSERT` / `UPDATE` と、状態の `UPDATE` と、削除の `DELETE` は、それぞれ D1 の文一つです。`batch` には乗せていません。プレースホルダは定員の `INSERT` で 39 個で、D1 の上限 100 の内側です。重なりの `UNION` は 2 項で、上限 5 の内側です。マイグレーションの複数文は `batch` です。D1 は呼び出しをまたぐ `BEGIN` を持たないため、トランザクションの途中で `SELECT` の行を見て分岐する書き方は、この接続ではできません。今の台帳はその分岐を使っていません。
+
+無料枠の見立て（2026-12-01 時点の Cloudflare の文書と、このマシンでのローカル計測）:
+
+| 制限 | 無料枠 | この台帳 |
+| --- | --- | --- |
+| Worker の CPU | 1 リクエスト 10 ms。D1 の待ちは含まない | 温まった台帳は壁時計 3〜5 ms、うち SQL 約 1 ms。描画の目安は 2〜4 ms。再起動の直後は壁時計 33〜47 ms。本番の CPU 計はデプロイしないと見えない |
+| Worker のサイズ | 非圧縮 64 MiB | `wrangler deploy --dry-run` で 1756 KiB（gzip 217 KiB）。アップロードはしていない |
+| 起動 | 1 秒 | 本番の `startup_time_ms` はアップロードしないと出ない |
+| リクエスト | 10 万 / 日 | 画面 1 枚が 1 リクエスト。静的ファイルは別リクエスト |
+| D1 の行読み | 500 万 / 日 | 画面は予約を全件読む。見本は 14 行。1 年で 1 日 20 組なら約 7300 行で、1 画面あたり約 7300 行読み。1 日数百画面なら枠の内側 |
+| D1 の行書き | 10 万 / 日 | 保存 1 回は行と索引で数行 |
+| D1 の容量 | データベース 500 MB、アカウント 5 GB、データベース 10 個 | 見本のローカルファイルは数十 KB |
+| 1 呼び出しのクエリ | 50。`batch` は 1 回 | 画面は `SELECT` が 1。保存はそれに `execute` が 1 |
+
+CPU の 10 ms が一番狭いです。温かいリクエストは枠に収まる計測で、冷えた直後の描画は 10 ms を超える壁時計でした。本番で同じだけ CPU を使うと、続く超過は Error 1102 になります。行数とクエリ回数は、この店の規模では枠の内側です。
 
 ## 言語側の制約と回避
 

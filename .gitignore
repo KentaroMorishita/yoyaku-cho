@@ -5,3 +5,6 @@ data/*.sqlite
 data/*.sqlite-journal
 data/*.sqlite-wal
 data/*.sqlite-shm
+cloudflare/node_modules/
+cloudflare/generated/
+cloudflare/.wrangler/

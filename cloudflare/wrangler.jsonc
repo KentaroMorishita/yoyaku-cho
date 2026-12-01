@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "yoyaku-cho",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // 生成コードは @seseragi/runtime/process を読む。この export は browser 条件で
+  // null になっていて、Wrangler のバンドラはその条件を使う。実体へ直す。
+  "alias": {
+    "@seseragi/runtime/process": "./generated/node_modules/@seseragi/runtime/src/process.js"
+  },
+  "workers_dev": true,
+  // database_id はローカルの D1 を識別する置き値。リモートのデータベースには紐づいていない。
+  // wrangler deploy はしない。
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "yoyaku-cho",
+      "database_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ],
+  "assets": {
+    "directory": "../public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "YOYAKU_TODAY": "2026-12-01"
+  }
+}

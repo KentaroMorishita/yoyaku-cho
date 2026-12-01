@@ -1,0 +1,11 @@
+{
+  "name": "yoyaku-cho-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 43125 --ip 0.0.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.50.0"
+  }
+}
