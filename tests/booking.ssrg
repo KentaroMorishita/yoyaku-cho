@@ -74,6 +74,10 @@ fn placed
     createdAt: "2026-11-01T00:00:00+09:00",
   }
 
+fn copies n: Int -> seat: String -> Array<booking.Reservation> =
+  if n <= 0 then []
+  else arrays.append [placed n 2 690 seat] (copies (n - 1) seat)
+
 fn withSeat party: String -> slot: String -> seat: String -> booking.Draft = booking.Draft {
   guestName: "新規 客",
   phone: "090-1111-2222",
@@ -369,6 +373,9 @@ pub let tests: test.Test =
         placed 2 2 720 "window",
         placed 3 2 750 "counter"
       ]
+    )),
+    test.test "1000件を超えても多い席が先" (test.equal "window" (
+      booking.usualSeat (arrays.append (copies 1010 "window") (copies 1001 "counter"))
     )),
     test.test "昼の開始は左端" (test.equal 0 (
       match (booking.placed "2026-11-30" "window" "昼" [placed 1 4 690 "window"])[0] {

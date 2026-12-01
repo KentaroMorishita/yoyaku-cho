@@ -165,6 +165,9 @@ fn fallback -> server.HttpServerResponse =
 effect fn painted tree: Either<html.HtmlBuildError, html.Html<Unit>> -> String
   fails String = do {
   page <- effects.fromEither tree |> effects.mapError (\error: html.HtmlBuildError -> show error)
+  // std/web/html に script は無く、html.script は SES-N0104 になる。
+  // customTag はハイフンのない名前を実行時に InvalidTagName で拒むので、script 要素は作れない。
+  // カスタム要素はスクリプトを実行しない。キー操作は描画した文書の </body> の前に読み込む。
   effects.succeed (text.replaceAll "</body>" "<script src=\"/assets/keys.js\"></script></body>" (html.renderDocument page))
 }
 

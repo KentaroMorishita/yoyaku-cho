@@ -64,5 +64,5 @@ seseragi run .
 - `sqlite.emptyValues` のスタブは要素一つの配列を返すため、パラメータなしは `[]` にしています。実行時の Bun プロバイダが本体を差し替えます。
 - フォームのパーセントデコードは標準にプロセス向けの関数がなかったため、`src/domain/codec.ssrg` で書いています。
 - 配列のスプレッド、複数引数の型付きラムダ、`match` の腕をカンマで同じ行に書くこと、呼び出し引数の直前の改行は通りません。`Maybe` に `map` はなく、`arrays.map` ではなくプレリュードの `map` を使います。
-- HTML の `method` と `action` は型付きのプロパティではなく属性です。`time` や `progress` や `script` はありません。台帳のキー操作は、描画した文書の `</body>` の前に `/assets/keys.js` を足して動かしています。
+- HTML の `method` と `action` は型付きのプロパティではなく属性です。`time` や `progress` はありません。`html.script` は `std/web/html` に無く、参照すると SES-N0104 になります。`customTag` はハイフンを含まない名前を実行時に `InvalidTagName` で拒むため、`script` 要素は作れません。カスタム要素はスクリプトを実行しないので、台帳のキー操作は描画した文書の `</body>` の前に `/assets/keys.js` を足しています。
 - ソースを変えたあとは `seseragi lock update` が必要です。ロックが古いと `SES-K0102` で止まります。

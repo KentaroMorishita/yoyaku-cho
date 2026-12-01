@@ -844,7 +844,7 @@ fn commandWrap
   ]}
 
 fn shownTracks broken: Bool -> tracks: html.Html<Unit> -> Array<html.Html<Unit>> =
-  if broken then arrays.filter (\node: html.Html<Unit> -> False) [tracks] else [tracks]
+  if broken then [] else [tracks]
 
 fn pct n: Int -> String =
   if n < 0 then "0" else if n > 100 then "100" else ints.format n
@@ -1215,9 +1215,9 @@ pub fn prepPage
     html.h2 { class: "section-title", children: "アレルギー" },
     html.div { class: "allergy-list", children: allergyItems }
   ]
-  let shownAllergy = if arrays.length allergic == 0 then arrays.filter (\node: html.Html<Unit> -> False) allergyBlock else allergyBlock
+  let shownAllergy = if arrays.length allergic == 0 then [] else allergyBlock
   let clock = alert "今日の日付を確認できません。"
-  let clockBlock = if focus == "" then [clock] else arrays.filter (\node: html.Html<Unit> -> False) [clock]
+  let clockBlock = if focus == "" then [clock] else []
   let heading = if focus == "" then "仕込み" else time.dayHeading focus today
   let lede = ints.format (arrays.length service) + "組 · 合計" + ints.format (booking.partyTotal service) + "名。席を確保している予約だけです。"
   do {

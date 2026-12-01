@@ -665,16 +665,56 @@ pub fn counted key: String -> bookingStatus: status.Status -> rows: Array<Reserv
     key != "" && phoneKey row.phone == key && row.status == bookingStatus
   ) rows)
 
-fn seatRank key: String -> rows: Array<Reservation> -> String = {
-  let n = arrays.length (arrays.filter (\row: Reservation -> row.seat == key) rows)
-  pad4 (1000 - n) + key
+struct SeatTally {
+  key: String,
+  count: Int
 }
+
+fn noTally -> Array<SeatTally> = []
+
+fn seatTally key: String -> rows: Array<Reservation> -> SeatTally =
+  SeatTally {
+    key: key,
+    count: arrays.length (arrays.filter (\row: Reservation -> row.seat == key) rows)
+  }
+
+fn ahead left: SeatTally -> right: SeatTally -> Bool =
+  if left.count != right.count then left.count > right.count else left.key < right.key
+
+fn takeTallies n: Int -> index: Int -> source: Array<SeatTally> -> Array<SeatTally> =
+  if index >= n then noTally ()
+  else match source[index] {
+    Nothing -> noTally ()
+    Just item -> arrays.append [item] (takeTallies n (index + 1) source)
+  }
+
+fn dropTallies n: Int -> index: Int -> source: Array<SeatTally> -> Array<SeatTally> =
+  if index >= arrays.length source then noTally ()
+  else if index < n then dropTallies n (index + 1) source
+  else match source[index] {
+    Nothing -> noTally ()
+    Just item -> arrays.append [item] (dropTallies n (index + 1) source)
+  }
+
+fn insertTally item: SeatTally -> index: Int -> ordered: Array<SeatTally> -> Array<SeatTally> =
+  if index >= arrays.length ordered then arrays.append [item] ordered
+  else match ordered[index] {
+    Nothing -> arrays.append [item] ordered
+    Just current ->
+      if ahead item current then
+        arrays.append (dropTallies index 0 ordered) (arrays.append [item] (takeTallies index 0 ordered))
+      else insertTally item (index + 1) ordered
+  }
+
+fn pushTally ordered: Array<SeatTally> -> item: SeatTally -> Array<SeatTally> =
+  insertTally item 0 ordered
 
 pub fn usualSeat rows: Array<Reservation> -> String = {
   let named = arrays.filter (\row: Reservation -> row.seat != "") rows
   let keys = maps.keys (arrays.groupBy (\row: Reservation -> row.seat) named)
-  match (arrays.sortBy (\key: String -> seatRank key named) keys)[0] {
-    Just key -> key
+  let ordered = reduce (noTally ()) pushTally (map (\key: String -> seatTally key named) keys)
+  match ordered[0] {
+    Just best -> best.key
     Nothing -> ""
   }
 }

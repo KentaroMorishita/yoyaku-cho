@@ -89,70 +89,16 @@ fn invalid message: Maybe<String> -> Bool =
     Nothing -> False
   }
 
-fn isBook place: Place -> Bool =
+// 画面を足すときは、この対応だけを増やす。
+fn active place: Place -> String =
   match place {
-    Book -> True
-    Composer -> False
-    Board -> False
-    Week -> False
-    Kitchen -> False
-    Guest -> False
-    Sheet -> False
-  }
-
-fn isComposer place: Place -> Bool =
-  match place {
-    Composer -> True
-    Book -> False
-    Board -> False
-    Week -> False
-    Kitchen -> False
-    Guest -> False
-    Sheet -> False
-  }
-
-fn isBoard place: Place -> Bool =
-  match place {
-    Board -> True
-    Book -> False
-    Composer -> False
-    Week -> False
-    Kitchen -> False
-    Guest -> False
-    Sheet -> False
-  }
-
-fn isWeek place: Place -> Bool =
-  match place {
-    Week -> True
-    Book -> False
-    Composer -> False
-    Board -> False
-    Kitchen -> False
-    Guest -> False
-    Sheet -> False
-  }
-
-fn isKitchen place: Place -> Bool =
-  match place {
-    Kitchen -> True
-    Book -> False
-    Composer -> False
-    Board -> False
-    Week -> False
-    Guest -> False
-    Sheet -> False
-  }
-
-fn isSheet place: Place -> Bool =
-  match place {
-    Sheet -> True
-    Book -> False
-    Composer -> False
-    Board -> False
-    Week -> False
-    Kitchen -> False
-    Guest -> False
+    Book -> "book"
+    Composer -> "composer"
+    Board -> "board"
+    Week -> "week"
+    Kitchen -> "kitchen"
+    Guest -> ""
+    Sheet -> "sheet"
   }
 
 pub fn meterOf used: Int -> cap: Int -> html.Html<Unit> = {
@@ -299,12 +245,13 @@ pub fn document
   -> title: String
   -> main: Array<html.Html<Unit>>
   -> Either<html.HtmlBuildError, html.Html<Unit>> = {
-  let book = isBook place
-  let composer = isComposer place
-  let board = isBoard place
-  let week = isWeek place
-  let kitchen = isKitchen place
-  let sheet = isSheet place
+  let current = active place
+  let book = current == "book"
+  let composer = current == "composer"
+  let board = current == "board"
+  let week = current == "week"
+  let kitchen = current == "kitchen"
+  let sheet = current == "sheet"
   do {
     css <- html.parseWebUrl "/assets/app.css"
     icon <- html.parseWebUrl "/assets/favicon.svg"
