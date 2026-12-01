@@ -22,7 +22,7 @@ version = "0.1.0"
 source_kind = "workspace"
 source = "."
 manifest_digest = "sha256:096c9ee6b25f92274342f37c49b0f2d6161e66a68a072bdfda5f1dab393419d1"
-content_digest = "sha256:a13cc1a3a9bd88746c4a6d0bb2f599ffca064fcd9dcdbee93e118ad56c2fa9ba"
+content_digest = "sha256:1d4099c4ba61ca24de49de7565ec1ae4bf19816b24d266134c7be75ddba5d4dd"
 dependencies = [
   { import = "sqlite", package = "seseragi/sqlite@0.1.0#path:vendor/sqlite" },
 ]

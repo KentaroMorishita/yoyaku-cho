@@ -449,6 +449,10 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 }
 
 .service {
+  --name: 84px;
+  --lane-gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 12px;
   padding: 12px 14px 8px;
   border: 1px solid var(--line);
@@ -459,63 +463,87 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 
 .section-title { margin: 2px 0 10px; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
 
-.axis { position: relative; height: 22px; margin-left: 92px; color: var(--muted); font-size: 11px; }
+.axis {
+  position: relative;
+  height: 18px;
+  margin: 0 0 6px calc(var(--name) + var(--lane-gap));
+  width: calc(100% - var(--name) - var(--lane-gap));
+  color: var(--muted);
+  font-size: 11px;
+}
 
-.axis span { position: absolute; top: 0; }
+.axis span { position: absolute; top: 0; white-space: nowrap; }
 
 .t0 { left: 0; }
-.service.day .t1 { left: 28.6%; }
-.service.day .t2 { left: 57.1%; }
-.service.day .t3 { left: 100%; transform: translateX(-100%); }
-.service.night .t1 { left: 22.2%; }
-.service.night .t2 { left: 44.4%; }
-.service.night .t3 { left: 100%; transform: translateX(-100%); }
+.t3 { transform: translateX(-100%); }
 
 .zone-row {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: var(--name) minmax(0, 1fr);
+  gap: var(--lane-gap);
   align-items: stretch;
+  min-width: 0;
   border-top: 1px solid var(--line);
 }
 
-.zone-name { padding-top: 8px; }
+.zone-name { min-width: 0; padding-top: 8px; }
 
-.zone-name strong { display: block; font-size: 13px; font-weight: 500; }
+.zone-name strong {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .zone-name .quiet { font-size: 11px; }
 
 .track {
   position: relative;
-  height: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  padding: 6px 0;
   background-color: var(--sunken);
-  background-image: linear-gradient(to right, transparent 28.5%, var(--line) 28.5%, var(--line) calc(28.5% + 1px), transparent calc(28.5% + 1px), transparent 57%, var(--line) 57%, var(--line) calc(57% + 1px), transparent calc(57% + 1px));
+  /* 昼の目盛り 60*100/210=28、120*100/210=57。バーの x- と同じ整数。 */
+  background-image: linear-gradient(to right, transparent 28%, var(--line) 28%, var(--line) calc(28% + 1px), transparent calc(28% + 1px), transparent 57%, var(--line) 57%, var(--line) calc(57% + 1px), transparent calc(57% + 1px));
   border-radius: 8px;
 }
 
 .track.night {
-  background-image: linear-gradient(to right, transparent 22.1%, var(--line) 22.1%, var(--line) calc(22.1% + 1px), transparent calc(22.1% + 1px), transparent 44.3%, var(--line) 44.3%, var(--line) calc(44.3% + 1px), transparent calc(44.3% + 1px));
+  /* 夜の目盛り 60*100/270=22、120*100/270=44。 */
+  background-image: linear-gradient(to right, transparent 22%, var(--line) 22%, var(--line) calc(22% + 1px), transparent calc(22% + 1px), transparent 44%, var(--line) 44%, var(--line) calc(44% + 1px), transparent calc(44% + 1px));
 }
 
-.track.counter { height: 56px; }
-.track.open { height: 44px; }
+.lane {
+  position: relative;
+  height: 32px;
+  min-width: 0;
+}
 
 .bar {
   position: absolute;
+  top: 0;
+  bottom: 0;
   z-index: 1;
   display: flex;
   align-items: center;
-  min-width: 44px;
-  min-height: 24px;
-  padding: 0 8px;
-  overflow: visible;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 0 6px;
+  overflow: hidden;
   border: 1px solid #c9caf8;
   border-radius: 8px;
   background: linear-gradient(180deg, #f4f4ff, #e7e8ff);
   color: #1e1b4b;
   text-decoration: none;
   box-shadow: inset 3px 0 0 var(--accent);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  transition: box-shadow 160ms ease;
 }
 
 .bar.d2 { background: linear-gradient(180deg, #e4e5ff, #d4d5fc); }
@@ -530,21 +558,35 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 
 .bar:hover, .bar:focus-visible {
   z-index: 5;
-  transform: translateY(-1px);
   box-shadow: inset 3px 0 0 var(--accent), 0 10px 22px rgba(17, 19, 32, 0.14);
+}
+
+@media (min-width: 721px) {
+  .bar { overflow: visible; }
 }
 
 .bar-face {
   display: flex;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
 
-.bar-face span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.bar-face strong,
+.bar-face span:not(:last-child) {
+  flex: 0 0 auto;
+}
+
+.bar-face span:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .bar-pop {
   position: absolute;
@@ -1103,24 +1145,44 @@ textarea.control { height: auto; padding: 10px 12px; resize: vertical; }
 
 @media (max-width: 720px) {
   .command {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: end;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 10px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
   }
 
-  .search-field { grid-column: 1 / -1; }
-
-  .timeline {
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 8px;
+  .command .field.search-field {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
   }
 
-  .service { min-width: 640px; }
+  .command .field {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 100%;
+  }
 
-  /* sticky は iOS の横スクロール原点をずらし、席名を左へ隠す。 */
+  .command .btn,
+  .command .text-link {
+    flex: 0 0 auto;
+  }
+
+  .command .btn { height: 40px; padding: 0 12px; }
+
+  .command .text-link {
+    display: inline-flex;
+    align-items: center;
+    height: 40px;
+    padding: 0 2px 0 4px;
+    white-space: nowrap;
+  }
+
+  .service { --name: 76px; }
+
   .zone-name { position: static; background: transparent; }
 
   .bar-pop { display: none; }

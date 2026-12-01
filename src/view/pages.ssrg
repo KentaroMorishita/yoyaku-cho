@@ -897,10 +897,70 @@ fn pct n: Int -> String =
 fn weight party: Int -> String =
   if party >= 7 then " d4" else if party >= 5 then " d3" else if party >= 3 then " d2" else " d1"
 
+// 目盛りとバーは同じ整数パーセント。昼は 210 分、夜は 270 分。
+fn along part: Int -> whole: Int -> String =
+  "x-" + pct (if whole <= 0 then 0 else part * 100 / whole)
+
+// 見た目の段。時間が重なる予約は別の段に置く。横位置は placed のまま。
+struct Drawn {
+  id: Int,
+  lane: Int
+}
+
+struct LaneBook {
+  ends: Array<Int>,
+  drawn: Array<Drawn>
+}
+
+fn noInts -> Array<Int> = []
+
+fn noDrawn -> Array<Drawn> = []
+
+fn noNodes -> Array<html.Html<Unit>> = []
+
+fn firstOpen ends: Array<Int> -> start: Int -> index: Int -> Int =
+  match ends[index] {
+    Nothing -> index
+    Just until -> if until <= start then index else firstOpen ends start (index + 1)
+  }
+
+fn chosen here: Int -> index: Int -> value: Int -> item: Int -> Int =
+  if here == index then value else item
+
+fn rewrite ends: Array<Int> -> index: Int -> value: Int -> cursor: Int -> acc: Array<Int> -> Array<Int> =
+  if cursor >= arrays.length ends then
+    if index >= arrays.length ends then arrays.append [value] acc else acc
+  else match ends[cursor] {
+    Nothing -> acc
+    Just item -> rewrite ends index value (cursor + 1) (arrays.append [chosen cursor index value item] acc)
+  }
+
+fn writeEnd ends: Array<Int> -> index: Int -> value: Int -> Array<Int> =
+  rewrite ends index value 0 (noInts ())
+
+fn emptyBook -> LaneBook =
+  LaneBook { ends: noInts (), drawn: noDrawn () }
+
+fn note book: LaneBook -> mark: booking.Placed -> LaneBook = {
+  let lane = firstOpen book.ends mark.start 0
+  LaneBook {
+    ends: writeEnd book.ends lane mark.end,
+    drawn: arrays.append [Drawn { id: mark.id, lane: lane }] book.drawn
+  }
+}
+
+fn layout marks: Array<booking.Placed> -> LaneBook =
+  reduce (emptyBook ()) note marks
+
+fn laneNumber book: LaneBook -> id: Int -> Int =
+  match arrays.find (\item: Drawn -> item.id == id) book.drawn {
+    Just item -> item.lane
+    Nothing -> 0
+  }
+
 fn barClass row: booking.Reservation -> placed: booking.Placed -> String = {
   let base =
-    "bar x-" + pct placed.left + " y-" + pct placed.rise +
-    " h-" + pct placed.thick + " w-" + pct placed.width + " " + status.key row.status + weight row.partySize
+    "bar x-" + pct placed.left + " w-" + pct placed.width + " " + status.key row.status + weight row.partySize
   if booking.caution row.note then base + " is-caution" else base
 }
 
@@ -937,6 +997,22 @@ fn barOf rows: Array<booking.Reservation> -> placed: booking.Placed -> Either<ht
   match arrays.find (\row: booking.Reservation -> row.id == placed.id) rows {
     Nothing -> Right (html.span { hidden: True, children: "" })
     Just row -> barLink row placed
+  }
+
+fn laneBox bars: Array<html.Html<Unit>> -> html.Html<Unit> =
+  html.div { class: "lane", children: bars }
+
+fn laneNodes
+  rows: Array<booking.Reservation>
+  -> book: LaneBook
+  -> marks: Array<booking.Placed>
+  -> lane: Int
+  -> acc: Array<html.Html<Unit>>
+  -> Either<html.HtmlBuildError, Array<html.Html<Unit>>> =
+  if lane >= arrays.length book.ends then Right acc
+  else do {
+    bars <- render.collect (map (\mark: booking.Placed -> barOf rows mark) (arrays.filter (\mark: booking.Placed -> laneNumber book mark.id == lane) marks))
+    laneNodes rows book marks (lane + 1) (arrays.append [laneBox bars] acc)
   }
 
 fn zoneName seat: String -> html.Html<Unit> =
@@ -977,10 +1053,11 @@ fn zoneTrack
   -> rows: Array<booking.Reservation>
   -> Either<html.HtmlBuildError, html.Html<Unit>> = do {
   let marks = booking.placed date seat service rows
-  bars <- render.collect (map (\mark: booking.Placed -> barOf rows mark) marks)
+  let book = layout marks
+  lanes <- laneNodes rows book marks 0 (noNodes ())
   let tone = if service == "夜" then "track night" else "track day"
   let kind = if seat == "" then " open" else " " + seat
-  Right (zoneRow seat (tone + kind) (arrays.append [nowMark service date today minute] bars))
+  Right (zoneRow seat (tone + kind) (arrays.append [nowMark service date today minute] lanes))
 }
 
 fn tick className: String -> label: String -> html.Html<Unit> =
@@ -988,18 +1065,18 @@ fn tick className: String -> label: String -> html.Html<Unit> =
 
 fn dayAxis -> html.Html<Unit> =
   html.div { class: "axis", children: [
-    tick "t0" "11:30",
-    tick "t1" "12:30",
-    tick "t2" "13:30",
-    tick "t3" "15:00"
+    tick "t0 x-0" "11:30",
+    tick ("t1 " + along 60 210) "12:30",
+    tick ("t2 " + along 120 210) "13:30",
+    tick "t3 x-100" "15:00"
   ]}
 
 fn nightAxis -> html.Html<Unit> =
   html.div { class: "axis", children: [
-    tick "t0" "17:30",
-    tick "t1" "18:30",
-    tick "t2" "19:30",
-    tick "t3" "22:00"
+    tick "t0 x-0" "17:30",
+    tick ("t1 " + along 60 270) "18:30",
+    tick ("t2 " + along 120 270) "19:30",
+    tick "t3 x-100" "22:00"
   ]}
 
 fn serviceTitle service: String -> html.Html<Unit> =
