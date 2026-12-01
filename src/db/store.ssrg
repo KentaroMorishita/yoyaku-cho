@@ -140,7 +140,16 @@ fn versionProgram version: Int -> stamp: String -> sqlite.TransactionProgram<sql
     [sqlite.intValue version, sqlite.textValue stamp]
   )
 
-// 判定はトランザクションの外。中では分岐せず、本文と版の記録をまとめて確定する。
+effect fn versionRecorded database: sqlite.Database -> version: Int -> Maybe<Int>
+  with sqlite: sqlite.Sqlite
+  fails String = do {
+  found <- sqlite.query database (statement "select version as version from schema_migrations where version = ?" [sqlite.intValue version]) (sqlite.int "version")
+    |> effects.mapError (\error: sqlite.Error -> show error)
+  effects.succeed found.rows[0]
+}
+
+// 本文と版の記録は一つのトランザクションで、中では分岐しない。
+// 先に起動したプロセスが確定したあとは、版があるので失敗しても起動を続ける。
 effect fn migrate
   database: sqlite.Database
   -> statements: Array<String>
@@ -149,9 +158,20 @@ effect fn migrate
   -> Unit
   with sqlite: sqlite.Sqlite
   fails String = do {
-  _ <- sqlite.transaction database (sqlite.transactionThen (scriptProgram statements) (versionProgram version stamp))
+  tried <- effects.attempt (
+    sqlite.transaction database (sqlite.transactionThen (scriptProgram statements) (versionProgram version stamp))
     |> effects.mapError (\error: sqlite.Error -> show error)
-  effects.succeed ()
+  )
+  match tried {
+    Right _ -> effects.succeed ()
+    Left message -> do {
+      recorded <- versionRecorded database version
+      match recorded {
+        Just _ -> effects.succeed ()
+        Nothing -> effects.fail message
+      }
+    }
+  }
 }
 
 effect fn runStatements database: sqlite.Database -> statements: Array<String> -> Unit
@@ -207,8 +227,10 @@ pub struct Written {
   pub id: Int,
 }
 
-fn holding -> String =
-  "status in ('provisional', 'confirmed', 'seated')"
+fn holding -> String = {
+  let listed = text.join ", " (map (\key: String -> "'" + key + "'") (status.holdingKeys ()))
+  "status in (" + listed + ")"
+}
 
 // booking.seatsUsed / zoneUsed と同じ同時人数。TransactionProgram は途中の
 // 行を見て分岐できないため、判定は書き込みと同じ1文の WHERE に置く。
@@ -293,11 +315,16 @@ pub effect fn insert database: sqlite.Database -> proposal: booking.Proposal -> 
   effects.succeed (Written { changes: written.changes, id: written.lastInsertRowId })
 }
 
-pub effect fn update database: sqlite.Database -> id: Int -> proposal: booking.Proposal -> Int
+pub effect fn update
+  database: sqlite.Database
+  -> id: Int
+  -> expected: status.Status
+  -> proposal: booking.Proposal
+  -> Int
   with sqlite: sqlite.Sqlite
   fails String = do {
   written <- sqlite.execute database (statement
-    ("update reservations set guest_name = ?, phone = ?, party_size = ?, visit_date = ?, start_minute = ?, duration_minute = ?, note = ?, seat_key = ? where id = ? and " + guardClause ())
+    ("update reservations set guest_name = ?, phone = ?, party_size = ?, visit_date = ?, start_minute = ?, duration_minute = ?, note = ?, seat_key = ? where id = ? and status = ? and " + guardClause ())
     (arrays.concat [
       [
         sqlite.textValue proposal.guestName,
@@ -308,7 +335,8 @@ pub effect fn update database: sqlite.Database -> id: Int -> proposal: booking.P
         sqlite.intValue proposal.durationMinute,
         sqlite.textValue proposal.note,
         sqlite.textValue proposal.seat,
-        sqlite.intValue id
+        sqlite.intValue id,
+        sqlite.textValue (status.key expected)
       ],
       guardValues proposal id
     ])

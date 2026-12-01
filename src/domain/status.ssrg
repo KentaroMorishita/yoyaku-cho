@@ -86,6 +86,13 @@ pub fn holds status: Status -> Bool =
     NoShow -> False
   }
 
+fn everyStatus -> Array<Status> =
+  [Provisional, Confirmed, Seated, Cancelled, NoShow]
+
+// SQL の席の条件は、この一覧から作る。holds と別の文字列を持たない。
+pub fn holdingKeys -> Array<String> =
+  map key (arrays.filter (\bookingStatus: Status -> holds bookingStatus) (everyStatus ()))
+
 // 名前や時間を直せるのは、来店前の仮予約と確定だけ。
 // 遷移の有無とは別の規則で、来店済みに操作を足しても編集可にはしない。
 pub fn canEdit status: Status -> Bool =

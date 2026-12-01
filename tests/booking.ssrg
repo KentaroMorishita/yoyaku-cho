@@ -209,6 +209,16 @@ pub let tests: test.Test =
       failedWith booking.TodayUnknown (booking.validateCreate (draft "2" "1230") "" 0 rows)
     )),
     test.test "来店済みはキャンセルできない" (test.equal False (status.canEdit status.Seated)),
+    test.test "席を使う状態は3つ" (test.equal 3 (arrays.length (status.holdingKeys ()))),
+    test.test "キャンセルは席を使わない" (test.equal True (
+      match arrays.find (\key: String -> key == "cancelled") (status.holdingKeys ()) {
+        Nothing -> True
+        Just _ -> False
+      }
+    )),
+    test.test "来店済みの内容は直せない" (test.equal True (
+      failedWith (booking.EditForbidden status.Seated) (booking.validateUpdate (draft "2" "1130") status.Seated today 0 rows)
+    )),
     test.test "ピークは 12 席" (test.equal 12 (booking.peakSeats today rows)),
     test.test "12:30 の同時人数は 12" (test.equal 12 (booking.seatsUsed today 750 90 0 rows)),
     test.test "12:30 の残席は 8" (test.equal 8 (booking.remaining today 750 90 0 rows)),

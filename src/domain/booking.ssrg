@@ -474,7 +474,8 @@ pub fn validateUpdate
   -> exclude: Int
   -> rows: Array<Reservation>
   -> Either<nel.NonEmptyList<BookingError>, Proposal> =
-  finish (fields draft today (validation.valid current)) exclude rows
+  if status.canEdit current then finish (fields draft today (validation.valid current)) exclude rows
+  else Left (nel.singleton (EditForbidden current))
 
 pub fn errorList result: Either<nel.NonEmptyList<BookingError>, Proposal> -> Array<BookingError> =
   match result {

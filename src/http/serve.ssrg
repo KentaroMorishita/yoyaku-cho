@@ -304,9 +304,14 @@ effect fn explainUpdate
   match booking.findById id fresh {
     Nothing -> missingPage now
     Just current ->
-      match booking.validateUpdate draft current.status now id fresh {
-        Left errors -> editorPage now (pages.Revising id) draft (booking.errorList (Left errors)) fresh
-        Right _ -> editorPage now (pages.Revising id) draft [booking.Conflict] fresh
+      if status.canEdit current.status then
+        match booking.validateUpdate draft current.status now id fresh {
+          Left errors -> editorPage now (pages.Revising id) draft (booking.errorList (Left errors)) fresh
+          Right _ -> editorPage now (pages.Revising id) draft [booking.Conflict] fresh
+        }
+      else do {
+        body <- painted (pages.locked now current)
+        effects.succeed (htmlResponse 422 body)
       }
   }
 
@@ -361,7 +366,7 @@ effect fn saveUpdate database: sqlite.Database -> id: Int -> request: server.Htt
             effects.succeed (htmlResponse 422 body)
           }
           Right proposal -> do {
-            changes <- store.update database id proposal
+            changes <- store.update database id row.status proposal
             afterUpdate database draft now id changes
           }
         }
