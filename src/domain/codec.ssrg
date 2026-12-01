@@ -139,13 +139,24 @@ pub fn encodeQuery pairs: Array<(String, String)> -> String = {
   if joined == "" then "" else "?" + joined
 }
 
-pub fn listPath q: String -> status: String -> date: String -> String =
-  "/" + encodeQuery [("q", q), ("status", status), ("date", date)]
+pub fn listPath q: String -> status: String -> date: String -> sort: String -> String =
+  "/" + encodeQuery [("q", q), ("status", status), ("date", date), ("sort", sort)]
+
+pub fn boardPath date: String -> String =
+  "/today" + encodeQuery [("date", date)]
+
+fn sortKey value: String -> String =
+  match value {
+    "party" -> "party"
+    "name" -> "name"
+    _ -> ""
+  }
 
 pub struct Filters {
   pub q: String,
   pub status: String,
   pub date: String,
+  pub sort: String,
   pub notice: String,
 }
 
@@ -153,5 +164,6 @@ pub fn filtersFrom entries: Array<(String, String)> -> Filters = Filters {
   q: text.trim (field "q" entries),
   status: status.normalizeKey (field "status" entries),
   date: text.trim (field "date" entries),
+  sort: sortKey (field "sort" entries),
   notice: field "notice" entries,
 }

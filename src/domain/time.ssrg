@@ -114,7 +114,7 @@ fn dateParts iso: String -> Maybe<Ymd> = {
 }
 
 // Howard Hinnant の通日。1970-01-01 を 0 とする。
-fn daysFromCivil year: Int -> month: Int -> day: Int -> Int = {
+pub fn daysFromCivil year: Int -> month: Int -> day: Int -> Int = {
   let yearValue = if month <= 2 then year - 1 else year
   let era = yearValue / 400
   let yearOfEra = yearValue - era * 400
@@ -141,7 +141,7 @@ fn weekdayName index: Int -> String =
     _ -> ""
   }
 
-fn ymdOf iso: String -> Maybe<Ymd> =
+pub fn ymdOf iso: String -> Maybe<Ymd> =
   match canonicalDate iso {
     Nothing -> Nothing
     Just valid -> dateParts valid
@@ -171,6 +171,35 @@ pub fn dayHeading iso: String -> today: String -> String =
         Just current ->
           if ymd.year == current.year then core else ints.format ymd.year + "年" + core
         Nothing -> core
+      }
+    }
+  }
+
+fn civilFromDays z: Int -> Ymd = {
+  let shifted = z + 719468
+  let era = shifted / 146097
+  let dayOfEra = shifted - era * 146097
+  let yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365
+  let year = yearOfEra + era * 400
+  let dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+  let monthPrime = (5 * dayOfYear + 2) / 153
+  let day = dayOfYear - (153 * monthPrime + 2) / 5 + 1
+  let month = if monthPrime < 10 then monthPrime + 3 else monthPrime - 9
+  let civilYear = if month <= 2 then year + 1 else year
+  Ymd { year: civilYear, month: month, day: day }
+}
+
+fn isoOf ymd: Ymd -> String =
+  ints.format ymd.year + "-" + pad2 ymd.month + "-" + pad2 ymd.day
+
+pub fn shiftDate iso: String -> delta: Int -> String =
+  match ymdOf iso {
+    Nothing -> ""
+    Just ymd -> {
+      let rendered = isoOf (civilFromDays (daysFromCivil ymd.year ymd.month ymd.day + delta))
+      match canonicalDate rendered {
+        Just valid -> valid
+        Nothing -> ""
       }
     }
   }

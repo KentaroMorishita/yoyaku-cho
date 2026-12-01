@@ -27,6 +27,7 @@ fn row
     startMinute: minute,
     durationMinute: duration,
     note: "",
+    seat: "",
     status: bookingStatus,
     createdAt: "2026-11-01T00:00:00+09:00",
   }
@@ -38,6 +39,52 @@ fn lunch -> Array<booking.Reservation> = [
   row 4 5 780 90 status.Confirmed "2026-11-30"
 ]
 
+fn named name: String -> booking.Reservation =
+  booking.Reservation {
+    id: 8,
+    guestName: name,
+    phone: "090-0000-0000",
+    partySize: 2,
+    visitDate: "2026-11-30",
+    startMinute: 690,
+    durationMinute: 90,
+    note: "",
+    seat: "",
+    status: status.Confirmed,
+    createdAt: "2026-11-01T00:00:00+09:00",
+  }
+
+fn placed
+  id: Int
+  -> party: Int
+  -> minute: Int
+  -> seat: String
+  -> booking.Reservation =
+  booking.Reservation {
+    id: id,
+    guestName: "席 客",
+    phone: "090-0000-0000",
+    partySize: party,
+    visitDate: "2026-11-30",
+    startMinute: minute,
+    durationMinute: 90,
+    note: "",
+    seat: seat,
+    status: status.Confirmed,
+    createdAt: "2026-11-01T00:00:00+09:00",
+  }
+
+fn withSeat party: String -> slot: String -> seat: String -> booking.Draft = booking.Draft {
+  guestName: "新規 客",
+  phone: "090-1111-2222",
+  partySize: party,
+  visitDate: "2026-11-30",
+  slot: slot,
+  note: "",
+  seat: seat,
+  initial: "provisional",
+}
+
 fn draft party: String -> slot: String -> booking.Draft = booking.Draft {
   guestName: "新規 客",
   phone: "090-1111-2222",
@@ -45,6 +92,7 @@ fn draft party: String -> slot: String -> booking.Draft = booking.Draft {
   visitDate: "2026-11-30",
   slot: slot,
   note: "",
+  seat: "",
   initial: "provisional",
 }
 
@@ -68,13 +116,12 @@ fn shortPhone -> Either<nel.NonEmptyList<booking.BookingError>, booking.Proposal
     visitDate: "2026-12-01",
     slot: "1130",
     note: "",
+    seat: "",
     initial: "provisional",
   }) today 0 []
 
 let today = "2026-11-30"
 let rows = lunch ()
-let six = booking.validateCreate (draft "6" "1230") today 0 rows
-let seven = booking.validateCreate (draft "7" "1230") today 0 rows
 let early = booking.validateCreate (draft "2" "1130") today 0 rows
 let past = booking.validateCreate (booking.Draft {
   guestName: "過去 客",
@@ -83,6 +130,7 @@ let past = booking.validateCreate (booking.Draft {
   visitDate: "2026-11-29",
   slot: "1130",
   note: "",
+  seat: "",
   initial: "confirmed",
 }) today 0 []
 let blank = booking.validateCreate (booking.Draft {
@@ -92,6 +140,7 @@ let blank = booking.validateCreate (booking.Draft {
   visitDate: "",
   slot: "",
   note: "",
+  seat: "",
   initial: "provisional",
 }) today 0 []
 let longNote = booking.validateCreate (booking.Draft {
@@ -101,6 +150,7 @@ let longNote = booking.validateCreate (booking.Draft {
   visitDate: "2026-12-01",
   slot: "1800",
   note: repeat 201 "あ",
+  seat: "",
   initial: "provisional",
 }) today 0 []
 let cancelled = [
@@ -117,6 +167,7 @@ let visible = booking.visible "美咲" "" "" [
     startMinute: 690,
     durationMinute: 90,
     note: "",
+    seat: "",
     status: status.Confirmed,
     createdAt: "2026-11-01T00:00:00+09:00",
   },
@@ -145,10 +196,36 @@ pub let tests: test.Test =
     )),
     test.test "来店済みはキャンセルできない" (test.equal False (status.canEdit status.Seated)),
     test.test "ピークは 12 席" (test.equal 12 (booking.peakSeats today rows)),
-    test.test "12:30 の残席は 6" (test.equal 6 (booking.remaining today 750 90 0 rows)),
-    test.test "残席ぴったりの 6 名は入る" (test.equal True (succeeded six)),
-    test.test "残席を超える 7 名は断る" (test.equal True (
-      failedWith (booking.OverCapacity (14, 7, 20)) seven
+    test.test "12:30 の同時人数は 12" (test.equal 12 (booking.seatsUsed today 750 90 0 rows)),
+    test.test "12:30 の残席は 8" (test.equal 8 (booking.remaining today 750 90 0 rows)),
+    test.test "残席ぴったりの 8 名は入る" (test.equal True (
+      succeeded (booking.validateCreate (draft "8" "1230") today 0 rows)
+    )),
+    test.test "同時人数が20名のところには1名も入らない" (test.equal True (
+      failedWith (booking.OverCapacity (20, 1, 20)) (
+        booking.validateCreate (draft "1" "1230") today 0 (arrays.append [row 5 8 780 90 status.Confirmed "2026-11-30"] rows)
+      )
+    )),
+    test.test "前後で入れ替わる組は同時に数えない" (test.equal 8 (
+      booking.seatsUsed today 750 90 0 [
+        row 1 8 690 90 status.Confirmed "2026-11-30",
+        row 2 8 780 90 status.Confirmed "2026-11-30"
+      ]
+    )),
+    test.test "前後の組のあいだに8名は入る" (test.equal True (
+      succeeded (booking.validateCreate (draft "8" "1230") today 0 [
+        row 1 8 690 90 status.Confirmed "2026-11-30",
+        row 2 8 780 90 status.Confirmed "2026-11-30"
+      ])
+    )),
+    test.test "同時に16名いると8名は断る" (test.equal True (
+      failedWith (booking.OverCapacity (16, 8, 20)) (
+        booking.validateCreate (draft "8" "1230") today 0 [
+          row 1 8 690 90 status.Confirmed "2026-11-30",
+          row 2 8 780 90 status.Confirmed "2026-11-30",
+          row 3 8 750 90 status.Confirmed "2026-11-30"
+        ]
+      )
     )),
     test.test "早い時間の 2 名は入る" (test.equal True (succeeded early)),
     test.test "キャンセル済みは席を使わない" (test.equal 4 (booking.seatsUsed today 720 90 0 cancelled)),
@@ -169,6 +246,64 @@ pub let tests: test.Test =
     test.test "パーセント符号化" (test.equal "高橋" (codec.decodeComponent "%E9%AB%98%E6%A9%8B")),
     test.test "プラスは空白" (test.equal "a b" (codec.decodeComponent "a+b")),
     test.test "台帳のリンク" (test.equal True (
-      text.contains "status=confirmed" (codec.listPath "" "confirmed" "")
+      text.contains "status=confirmed" (codec.listPath "" "confirmed" "" "")
+    )),
+    test.test "前日" (test.equal "2026-11-30" (time.shiftDate "2026-12-01" (-1))),
+    test.test "翌日" (test.equal "2026-12-02" (time.shiftDate "2026-12-01" 1)),
+    test.test "年をまたぐ" (test.equal "2027-01-01" (time.shiftDate "2026-12-31" 1)),
+    test.test "うるう日" (test.equal "2024-02-29" (time.shiftDate "2024-02-28" 1)),
+    test.test "うるう日の翌日" (test.equal "2024-03-01" (time.shiftDate "2024-02-29" 1)),
+    test.test "存在しない日は移動できない" (test.equal "" (time.shiftDate "2026-02-31" 1)),
+    test.test "昼の確定は3件" (test.equal 3 ((booking.tally today rows).confirmed)),
+    test.test "昼の仮予約は1件" (test.equal 1 ((booking.tally today rows).provisional)),
+    test.test "12:30 の帯は残席8" (test.equal 8 (
+      match arrays.find (\band: booking.Band -> band.minute == 750) (booking.bands today rows) {
+        Just band -> band.remaining
+        Nothing -> 0
+      }
+    )),
+    test.test "アレルギーの記載" (test.equal True (booking.caution "えびアレルギー")),
+    test.test "希望だけでは注意にしない" (test.equal False (booking.caution "窓側を希望")),
+    test.test "同じ電話の来店" (test.equal 3 (arrays.length (booking.visits (placed 1 2 690 "") rows))),
+    test.test "人数の多い順" (test.equal 4 (
+      match (booking.ordered "party" rows)[0] {
+        Just row -> row.id
+        Nothing -> 0
+      }
+    )),
+    test.test "カンマは引用する" (test.equal True (
+      text.contains "\"あ,い\"" (booking.csv [named "あ,い"])
+    )),
+    test.test "窓側でも前後の組は同時に数えない" (test.equal True (
+      succeeded (booking.validateCreate (withSeat "4" "1230" "window") today 0 [
+        placed 1 4 690 "window",
+        placed 2 4 780 "window"
+      ])
+    )),
+    test.test "窓側で同時に4名いると5名は断る" (test.equal True (
+      failedWith (booking.ZoneFull (4, 5, 8)) (
+        booking.validateCreate (withSeat "5" "1230" "window") today 0 [
+          placed 1 4 690 "window",
+          placed 2 4 780 "window"
+        ]
+      )
+    )),
+    test.test "窓側の残席を超える" (test.equal True (
+      failedWith (booking.ZoneFull (6, 4, 8)) (
+        booking.validateCreate (withSeat "4" "1230" "window") today 0 [placed 1 6 690 "window"]
+      )
+    )),
+    test.test "窓側の残りにちょうど入る" (test.equal True (
+      succeeded (booking.validateCreate (withSeat "2" "1230" "window") today 0 [placed 1 6 690 "window"])
+    )),
+    test.test "カウンターに5名は入らない" (test.equal True (
+      failedWith (booking.ZoneTooSmall (5, 4)) (
+        booking.validateCreate (withSeat "5" "1130" "counter") today 0 []
+      )
+    )),
+    test.test "知らない席" (test.equal True (
+      failedWith booking.SeatUnknown (
+        booking.validateCreate (withSeat "2" "1130" "roof") today 0 []
+      )
     ))
   ]

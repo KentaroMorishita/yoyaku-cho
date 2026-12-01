@@ -9,6 +9,8 @@ import * as time from "self/domain/time"
 pub type Place =
   | Book
   | Composer
+  | Board
+  | Sheet
 
 fn step
   acc: Either<html.HtmlBuildError, Array<html.Html<Unit>>>
@@ -88,10 +90,36 @@ fn isBook place: Place -> Bool =
   match place {
     Book -> True
     Composer -> False
+    Board -> False
+    Sheet -> False
   }
 
-pub fn meter seats: Int -> html.Html<Unit> = {
-  let ratio = seats * 100 / time.capacity ()
+fn isComposer place: Place -> Bool =
+  match place {
+    Composer -> True
+    Book -> False
+    Board -> False
+    Sheet -> False
+  }
+
+fn isBoard place: Place -> Bool =
+  match place {
+    Board -> True
+    Book -> False
+    Composer -> False
+    Sheet -> False
+  }
+
+fn isSheet place: Place -> Bool =
+  match place {
+    Sheet -> True
+    Book -> False
+    Composer -> False
+    Board -> False
+  }
+
+pub fn meterOf used: Int -> cap: Int -> html.Html<Unit> = {
+  let ratio = if cap <= 0 then 0 else used * 100 / cap
   let clamped = if ratio > 100 then 100 else if ratio < 0 then 0 else ratio
   let stepped = clamped / 5 * 5
   let tone = if stepped >= 80 then " is-high" else ""
@@ -100,6 +128,9 @@ pub fn meter seats: Int -> html.Html<Unit> = {
     children: html.span { class: "meter-fill w-" + ints.format stepped + tone, children: "" }
   }
 }
+
+pub fn meter seats: Int -> html.Html<Unit> =
+  meterOf seats (time.capacity ())
 
 fn fieldShell
   id: String
@@ -207,6 +238,7 @@ fn skipLink -> html.Html<Unit> =
 fn rail
   home: html.WebUrl
   -> ledger: html.Html<Unit>
+  -> board: html.Html<Unit>
   -> create: html.Html<Unit>
   -> today: String
   -> html.Html<Unit> =
@@ -215,7 +247,7 @@ fn rail
       html.span { class: "mark", children: "予約帖" },
       html.span { class: "mark-sub", children: "予約管理" }
     ]},
-    html.nav { class: "nav", ariaLabel: "主要", children: [ledger, create] },
+    html.nav { class: "nav", ariaLabel: "主要", children: [ledger, board, create] },
     html.div { class: "venue", children: [
       html.strong { children: time.venue () },
       html.p { children: ints.format (time.capacity ()) + "席" },
@@ -232,12 +264,15 @@ pub fn document
   -> main: Array<html.Html<Unit>>
   -> Either<html.HtmlBuildError, html.Html<Unit>> = {
   let book = isBook place
-  let composer = isBook place == False
+  let composer = isComposer place
+  let board = isBoard place
+  let sheet = isSheet place
   do {
     css <- html.parseWebUrl "/assets/app.css"
     icon <- html.parseWebUrl "/assets/favicon.svg"
     home <- html.parseWebUrl "/"
     ledger <- navLink "/" "台帳" book
+    todayLink <- navLink "/today" "今日" board
     create <- navLink "/reservations/new" "新しい予約" composer
     Right (html.html { lang: "ja", children: [
       html.head { children: [
@@ -248,13 +283,26 @@ pub fn document
         html.link { rel: "stylesheet", href: css },
         html.link { rel: "icon", href: icon }
       ]},
-      html.body { children: [
+      html.body { class: if sheet then "sheet" else "", children: [
         skipLink (),
-        html.div { class: "app", children: [
-          rail home ledger create today,
-          html.div { class: "main-wrap", children: html.main { id: "main", class: "main", children: main } }
-        ]}
+        frame home ledger todayLink create today sheet main
       ]}
     ]})
   }
 }
+
+fn frame
+  home: html.WebUrl
+  -> ledger: html.Html<Unit>
+  -> board: html.Html<Unit>
+  -> create: html.Html<Unit>
+  -> today: String
+  -> sheet: Bool
+  -> main: Array<html.Html<Unit>>
+  -> html.Html<Unit> =
+  if sheet then
+    html.div { class: "app sheet", children: html.main { id: "main", class: "main", children: main } }
+  else html.div { class: "app", children: [
+    rail home ledger board create today,
+    html.div { class: "main-wrap", children: html.main { id: "main", class: "main", children: main } }
+  ]}

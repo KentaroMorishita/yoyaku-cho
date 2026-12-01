@@ -2,6 +2,7 @@
 // 席の重なりは揃った予約に対して Either で判定する。
 
 import * as arrays from "std/array"
+import * as chars from "std/char"
 import * as ints from "std/int"
 import * as lists from "std/list"
 import * as maps from "std/map"
@@ -20,6 +21,7 @@ pub struct Reservation {
   pub startMinute: Int,
   pub durationMinute: Int,
   pub note: String,
+  pub seat: String,
   pub status: status.Status,
   pub createdAt: String,
 }
@@ -31,6 +33,7 @@ pub struct Draft {
   pub visitDate: String,
   pub slot: String,
   pub note: String,
+  pub seat: String,
   pub initial: String,
 }
 
@@ -42,6 +45,7 @@ pub struct Proposal {
   pub startMinute: Int,
   pub durationMinute: Int,
   pub note: String,
+  pub seat: String,
   pub status: status.Status,
 }
 
@@ -57,6 +61,10 @@ pub type BookingError deriving Eq, Show =
   | NoteTooLong
   | InitialInvalid
   | OverCapacity (Int, Int, Int)
+  | SeatUnknown
+  | ZoneTooSmall (Int, Int)
+  | ZoneFull (Int, Int, Int)
+  | Conflict
   | NotFound
   | EditForbidden status.Status
 
@@ -67,6 +75,7 @@ pub fn blankDraft today: String -> Draft = Draft {
   visitDate: today,
   slot: "",
   note: "",
+  seat: "",
   initial: "provisional",
 }
 
@@ -77,6 +86,7 @@ pub fn draftFrom row: Reservation -> Draft = Draft {
   visitDate: row.visitDate,
   slot: time.slotKey row.startMinute,
   note: row.note,
+  seat: row.seat,
   initial: status.key row.status,
 }
 
@@ -87,6 +97,7 @@ pub fn draftFromFields entries: Array<(String, String)> -> Draft = Draft {
   visitDate: text.trim (field "visit_date" entries),
   slot: text.trim (field "slot" entries),
   note: text.trim (field "note" entries),
+  seat: text.trim (field "seat" entries),
   initial: text.trim (field "initial" entries),
 }
 
@@ -113,6 +124,10 @@ pub fn errorField error: BookingError -> String =
     NoteTooLong -> "note"
     InitialInvalid -> "initial"
     OverCapacity (_, _, _) -> "slot"
+    SeatUnknown -> "seat"
+    ZoneTooSmall (_, _) -> "seat"
+    ZoneFull (_, _, _) -> "seat"
+    Conflict -> ""
     NotFound -> ""
     EditForbidden _ -> ""
   }
@@ -130,8 +145,15 @@ pub fn errorMessage error: BookingError -> String =
     NoteTooLong -> "申し送りは200文字までです。"
     InitialInvalid -> "受付は仮予約か確定を選んでください。"
     OverCapacity (used, requested, capacity) ->
-      "この時間はすでに" + ints.format used + "席埋まっています。残席は" +
+      "この時間に同時にいるのは" + ints.format used + "名までです。残席は" +
       ints.format (capacity - used) + "席なので、" + ints.format requested + "名は入れません。"
+    SeatUnknown -> "その席はありません。"
+    ZoneTooSmall (requested, covers) ->
+      "その席は" + ints.format covers + "名までです。" + ints.format requested + "名は入りません。"
+    ZoneFull (used, requested, covers) ->
+      "その席で同時にいるのは" + ints.format used + "名までです。残りの" +
+      ints.format (covers - used) + "名には、" + ints.format requested + "名は入りません。"
+    Conflict -> "ほかの保存と重なったため、入れられませんでした。もう一度試してください。"
     NotFound -> "その予約は見つかりません。"
     EditForbidden current -> status.label current + "の予約は、内容を変更できません。"
   }
@@ -200,6 +222,37 @@ fn checkInitial value: String -> validation.Validation<BookingError, status.Stat
     _ -> validation.invalid InitialInvalid
   }
 
+pub struct Zone {
+  pub key: String,
+  pub label: String,
+  pub covers: Int,
+}
+
+pub fn zones -> Array<Zone> = [
+  Zone { key: "window", label: "窓側", covers: 8 },
+  Zone { key: "inner", label: "奥", covers: 8 },
+  Zone { key: "counter", label: "カウンター", covers: 4 }
+]
+
+pub fn findZone key: String -> Maybe<Zone> =
+  arrays.find (\zone: Zone -> zone.key == key) (zones ())
+
+pub fn zoneLabel key: String -> String =
+  match findZone key {
+    Just zone -> zone.label
+    Nothing -> ""
+  }
+
+fn checkSeat value: String -> validation.Validation<BookingError, String> = {
+  let key = text.trim value
+  if key == "" then validation.valid ""
+  else
+    match findZone key {
+      Just zone -> validation.valid zone.key
+      Nothing -> validation.invalid SeatUnknown
+    }
+}
+
 fn build
   name: String
   -> phone: String
@@ -207,6 +260,7 @@ fn build
   -> date: String
   -> slot: time.Slot
   -> note: String
+  -> seat: String
   -> bookingStatus: status.Status
   -> Proposal =
   Proposal {
@@ -217,6 +271,7 @@ fn build
     startMinute: slot.minute,
     durationMinute: slot.duration,
     note: note,
+    seat: seat,
     status: bookingStatus,
   }
 
@@ -229,6 +284,7 @@ fn fields draft: Draft -> today: String -> bookingStatus: validation.Validation<
   <*> checkDate draft.visitDate today
   <*> checkSlot draft.slot
   <*> checkNote draft.note
+  <*> checkSeat draft.seat
   <*> bookingStatus
 
 // 半開区間 [開始, 開始+滞在) で重なりを見る。終了ちょうどに始まる次の組は重ならない。
@@ -240,24 +296,83 @@ pub fn overlaps
   -> Bool =
   leftStart < rightStart + rightDuration && rightStart < leftStart + leftDuration
 
-fn occupied acc: Int -> row: Reservation -> start: Int -> duration: Int -> exclude: Int -> Int =
-  if row.id != exclude &&
-    status.holds row.status &&
-    overlaps start duration row.startMinute row.durationMinute
-  then acc + row.partySize
-  else acc
+fn covers row: Reservation -> minute: Int -> Bool =
+  row.startMinute <= minute && minute < row.startMinute + row.durationMinute
 
+fn sameSeat seat: String -> row: Reservation -> Bool =
+  seat == "" || row.seat == seat
+
+fn present
+  row: Reservation
+  -> date: String
+  -> exclude: Int
+  -> seat: String
+  -> minute: Int
+  -> Bool =
+  row.visitDate == date &&
+  row.id != exclude &&
+  status.holds row.status &&
+  sameSeat seat row &&
+  covers row minute
+
+fn loadAt
+  date: String
+  -> exclude: Int
+  -> seat: String
+  -> rows: Array<Reservation>
+  -> minute: Int
+  -> Int = {
+  fn step acc: Int -> row: Reservation -> Int =
+    if present row date exclude seat minute then acc + row.partySize else acc
+  reduce 0 step rows
+}
+
+fn points
+  date: String
+  -> start: Int
+  -> duration: Int
+  -> exclude: Int
+  -> seat: String
+  -> rows: Array<Reservation>
+  -> Array<Int> =
+  if duration <= 0 then []
+  else {
+    let finish = start + duration
+    fn step acc: Array<Int> -> row: Reservation -> Array<Int> =
+      if row.visitDate == date &&
+        row.id != exclude &&
+        status.holds row.status &&
+        sameSeat seat row &&
+        row.startMinute > start &&
+        row.startMinute < finish
+      then arrays.append [row.startMinute] acc
+      else acc
+    reduce [start] step rows
+  }
+
+fn highest
+  date: String
+  -> exclude: Int
+  -> seat: String
+  -> rows: Array<Reservation>
+  -> times: Array<Int>
+  -> Int = {
+  fn step acc: Int -> minute: Int -> Int = {
+    let load = loadAt date exclude seat rows minute
+    if load > acc then load else acc
+  }
+  reduce 0 step times
+}
+
+// 区間の中で、同時に席にいる人数の最大。重なる予約を全部は足さない。
 pub fn seatsUsed
   date: String
   -> start: Int
   -> duration: Int
   -> exclude: Int
   -> rows: Array<Reservation>
-  -> Int = {
-  fn step acc: Int -> row: Reservation -> Int =
-    if row.visitDate == date then occupied acc row start duration exclude else acc
-  reduce 0 step rows
-}
+  -> Int =
+  highest date exclude "" rows (points date start duration exclude "" rows)
 
 pub fn remaining
   date: String
@@ -291,11 +406,36 @@ pub fn provisionalCount date: String -> rows: Array<Reservation> -> Int =
     row.visitDate == date && row.status == status.Provisional
   ) rows)
 
+pub fn zoneUsed
+  date: String
+  -> start: Int
+  -> duration: Int
+  -> exclude: Int
+  -> key: String
+  -> rows: Array<Reservation>
+  -> Int =
+  highest date exclude key rows (points date start duration exclude key rows)
+
+fn guardSeat proposal: Proposal -> exclude: Int -> rows: Array<Reservation> -> Either<BookingError, Proposal> =
+  if proposal.seat == "" then Right proposal
+  else
+    match findZone proposal.seat {
+      Nothing -> Left SeatUnknown
+      Just zone ->
+        if proposal.partySize > zone.covers then Left (ZoneTooSmall (proposal.partySize, zone.covers))
+        else {
+          let used = zoneUsed proposal.visitDate proposal.startMinute proposal.durationMinute exclude proposal.seat rows
+          if used + proposal.partySize > zone.covers then
+            Left (ZoneFull (used, proposal.partySize, zone.covers))
+          else Right proposal
+        }
+    }
+
 fn guard proposal: Proposal -> exclude: Int -> rows: Array<Reservation> -> Either<BookingError, Proposal> = {
   let used = seatsUsed proposal.visitDate proposal.startMinute proposal.durationMinute exclude rows
   if used + proposal.partySize > time.capacity () then
     Left (OverCapacity (used, proposal.partySize, time.capacity ()))
-  else Right proposal
+  else guardSeat proposal exclude rows
 }
 
 fn finish
@@ -367,3 +507,115 @@ pub fn days rows: Array<Reservation> -> Array<String> =
 
 pub fn onDate date: String -> rows: Array<Reservation> -> Array<Reservation> =
   arrays.sortBy sortKey (arrays.filter (\row: Reservation -> row.visitDate == date) rows)
+
+pub struct Tally {
+  pub provisional: Int,
+  pub confirmed: Int,
+  pub seated: Int,
+  pub cancelled: Int,
+  pub noshow: Int,
+}
+
+fn countStatus date: String -> bookingStatus: status.Status -> rows: Array<Reservation> -> Int =
+  arrays.length (arrays.filter (\row: Reservation ->
+    row.visitDate == date && row.status == bookingStatus
+  ) rows)
+
+pub fn tally date: String -> rows: Array<Reservation> -> Tally = Tally {
+  provisional: countStatus date status.Provisional rows,
+  confirmed: countStatus date status.Confirmed rows,
+  seated: countStatus date status.Seated rows,
+  cancelled: countStatus date status.Cancelled rows,
+  noshow: countStatus date status.NoShow rows,
+}
+
+pub struct Band {
+  pub minute: Int,
+  pub duration: Int,
+  pub used: Int,
+  pub remaining: Int,
+  pub parties: Int,
+}
+
+fn partiesAt date: String -> start: Int -> duration: Int -> rows: Array<Reservation> -> Int =
+  arrays.length (arrays.filter (\row: Reservation ->
+    row.visitDate == date &&
+    status.holds row.status &&
+    overlaps start duration row.startMinute row.durationMinute
+  ) rows)
+
+fn bandOf date: String -> slot: time.Slot -> rows: Array<Reservation> -> Band = Band {
+  minute: slot.minute,
+  duration: slot.duration,
+  used: seatsUsed date slot.minute slot.duration 0 rows,
+  remaining: remaining date slot.minute slot.duration 0 rows,
+  parties: partiesAt date slot.minute slot.duration rows,
+}
+
+pub fn bands date: String -> rows: Array<Reservation> -> Array<Band> =
+  map (\slot: time.Slot -> bandOf date slot rows) (time.slots ())
+
+pub fn zonePeak date: String -> key: String -> rows: Array<Reservation> -> Int =
+  peakSeats date (arrays.filter (\row: Reservation -> row.seat == key) rows)
+
+pub fn phoneKey phone: String -> String =
+  text.join "" (arrays.filter isDigit (text.split "" phone))
+
+pub fn caution note: String -> Bool =
+  text.contains "アレルギー" note
+
+fn newest row: Reservation -> String = {
+  let days = match time.ymdOf row.visitDate {
+    Just ymd -> time.daysFromCivil ymd.year ymd.month ymd.day
+    Nothing -> 0
+  }
+  pad4 (40000000 - days) + pad4 row.startMinute
+}
+
+pub fn visits row: Reservation -> rows: Array<Reservation> -> Array<Reservation> = {
+  let key = phoneKey row.phone
+  let related = arrays.filter (\other: Reservation ->
+    other.id != row.id && key != "" && phoneKey other.phone == key
+  ) rows
+  arrays.sortBy newest related
+}
+
+fn csvCell value: String -> String =
+  if text.contains "," value || text.contains "\"" value || text.contains "\n" value then
+    "\"" + text.replaceAll "\"" "\"\"" value + "\""
+  else value
+
+fn csvLine row: Reservation -> String =
+  text.join "," [
+    ints.format row.id,
+    csvCell row.guestName,
+    csvCell row.phone,
+    ints.format row.partySize,
+    row.visitDate,
+    time.clock row.startMinute,
+    ints.format row.durationMinute,
+    csvCell (status.label row.status),
+    csvCell (zoneLabel row.seat),
+    csvCell row.note
+  ]
+
+fn csvBody rows: Array<Reservation> -> String = {
+  let header = "id,guest_name,phone,party_size,visit_date,start,duration_minute,status,seat,note"
+  text.join "\n" (arrays.append (map csvLine rows) [header])
+}
+
+pub fn csv rows: Array<Reservation> -> String =
+  match chars.fromCodePoint 65279 {
+    Just mark -> chars.toString mark + csvBody rows
+    Nothing -> csvBody rows
+  }
+
+fn orderKey mode: String -> row: Reservation -> String =
+  match mode {
+    "party" -> row.visitDate + pad4 (99 - row.partySize) + pad4 row.startMinute
+    "name" -> row.visitDate + text.caseFold row.guestName + pad4 row.startMinute
+    _ -> sortKey row
+  }
+
+pub fn ordered mode: String -> rows: Array<Reservation> -> Array<Reservation> =
+  arrays.sortBy (\row: Reservation -> orderKey mode row) rows

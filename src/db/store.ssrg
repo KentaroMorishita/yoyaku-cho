@@ -9,6 +9,7 @@ import * as sqlite from "sqlite"
 import * as text from "std/text"
 import * as booking from "self/domain/booking"
 import * as status from "self/domain/status"
+import * as time from "self/domain/time"
 
 struct Raw {
   id: Int,
@@ -19,6 +20,7 @@ struct Raw {
   startMinute: Int,
   durationMinute: Int,
   note: String,
+  seat: String,
   status: String,
   createdAt: String,
 }
@@ -32,6 +34,7 @@ fn raw
   -> startMinute: Int
   -> durationMinute: Int
   -> note: String
+  -> seat: String
   -> statusText: String
   -> createdAt: String
   -> Raw =
@@ -44,6 +47,7 @@ fn raw
     startMinute: startMinute,
     durationMinute: durationMinute,
     note: note,
+    seat: seat,
     status: statusText,
     createdAt: createdAt,
   }
@@ -58,6 +62,7 @@ fn rawDecoder -> sqlite.Decoder<Raw> =
   <*> sqlite.int "start_minute"
   <*> sqlite.int "duration_minute"
   <*> sqlite.string "note"
+  <*> sqlite.string "seat_key"
   <*> sqlite.string "status"
   <*> sqlite.string "created_at"
 
@@ -79,6 +84,7 @@ fn interpret raw: Raw -> Either<String, booking.Reservation> =
       startMinute: raw.startMinute,
       durationMinute: raw.durationMinute,
       note: raw.note,
+      seat: raw.seat,
       status: parsed,
       createdAt: raw.createdAt,
     })
@@ -134,8 +140,20 @@ pub effect fn prepare database: sqlite.Database -> stamp: String -> Unit
   with sqlite: sqlite.Sqlite, fileSystem: fs.FileSystem
   fails String = do {
   schema <- readText "db/migrations/001_init.sql"
+  alter <- readText "db/migrations/002_seat.sql"
   seed <- readText "db/seed.sql"
   _ <- runStatements database (sqlStatements schema)
+  seated <- sqlite.query database (statement "select version as version from schema_migrations where version = ?" [sqlite.intValue 2]) (sqlite.int "version")
+    |> effects.mapError (\error: sqlite.Error -> show error)
+  _ <- match seated.rows[0] {
+    Just _ -> ping database
+    Nothing -> do {
+      _ <- runStatements database (sqlStatements alter)
+      _ <- sqlite.execute database (statement "insert into schema_migrations (version, applied_at) values (?, ?)" [sqlite.intValue 2, sqlite.textValue stamp])
+        |> effects.mapError (\error: sqlite.Error -> show error)
+      ping database
+    }
+  }
   found <- sqlite.query database (statement "select version as version from schema_migrations where version = ?" [sqlite.intValue 1]) (sqlite.int "version")
     |> effects.mapError (\error: sqlite.Error -> show error)
   match found.rows[0] {
@@ -149,7 +167,7 @@ pub effect fn prepare database: sqlite.Database -> stamp: String -> Unit
 }
 
 fn selectSql -> String =
-  "select id, guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, status, created_at from reservations"
+  "select id, guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, seat_key, status, created_at from reservations"
 
 pub effect fn all database: sqlite.Database -> Array<booking.Reservation>
   with sqlite: sqlite.Sqlite
@@ -162,41 +180,116 @@ pub effect fn all database: sqlite.Database -> Array<booking.Reservation>
   }
 }
 
-pub effect fn insert database: sqlite.Database -> proposal: booking.Proposal -> createdAt: String -> Int
+pub struct Written {
+  pub changes: Int,
+  pub id: Int,
+}
+
+fn holding -> String =
+  "status in ('provisional', 'confirmed', 'seated')"
+
+// booking.seatsUsed / zoneUsed と同じ同時人数。TransactionProgram は途中の
+// 行を見て分岐できないため、判定は書き込みと同じ1文の WHERE に置く。
+fn overlapSql -> String =
+  "select coalesce(max(load), 0) from (" +
+  "select (select coalesce(sum(r.party_size), 0) from reservations as r " +
+  "where r.visit_date = ? and r.id != ? and r." + holding () + " and (? = '' or r.seat_key = ?) " +
+  "and r.start_minute <= points.t and points.t < r.start_minute + r.duration_minute) as load from (" +
+  "select ? as t union select start_minute as t from reservations " +
+  "where visit_date = ? and id != ? and " + holding () + " and (? = '' or seat_key = ?) " +
+  "and start_minute > ? and start_minute < ?) as points)"
+
+fn overlapValues
+  date: String
+  -> exclude: Int
+  -> seat: String
+  -> start: Int
+  -> finish: Int
+  -> Array<sqlite.Value> =
+  [
+    sqlite.textValue date,
+    sqlite.intValue exclude,
+    sqlite.textValue seat,
+    sqlite.textValue seat,
+    sqlite.intValue start,
+    sqlite.textValue date,
+    sqlite.intValue exclude,
+    sqlite.textValue seat,
+    sqlite.textValue seat,
+    sqlite.intValue start,
+    sqlite.intValue finish
+  ]
+
+fn seatCap seat: String -> Int =
+  match booking.findZone seat {
+    Just zone -> zone.covers
+    Nothing -> 0
+  }
+
+fn guardClause -> String =
+  "? + (" + overlapSql () + ") <= ? and (? = '' or (? <= ? and ? + (" + overlapSql () + ") <= ?))"
+
+fn guardValues proposal: booking.Proposal -> exclude: Int -> Array<sqlite.Value> = {
+  let finish = proposal.startMinute + proposal.durationMinute
+  let cap = seatCap proposal.seat
+  arrays.concat [
+    [sqlite.intValue proposal.partySize],
+    overlapValues proposal.visitDate exclude "" proposal.startMinute finish,
+    [sqlite.intValue (time.capacity ())],
+    [
+      sqlite.textValue proposal.seat,
+      sqlite.intValue proposal.partySize,
+      sqlite.intValue cap,
+      sqlite.intValue proposal.partySize
+    ],
+    overlapValues proposal.visitDate exclude proposal.seat proposal.startMinute finish,
+    [sqlite.intValue cap]
+  ]
+}
+
+pub effect fn insert database: sqlite.Database -> proposal: booking.Proposal -> createdAt: String -> Written
   with sqlite: sqlite.Sqlite
   fails String = do {
   written <- sqlite.execute database (statement
-    "insert into reservations (guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    [
-      sqlite.textValue proposal.guestName,
-      sqlite.textValue proposal.phone,
-      sqlite.intValue proposal.partySize,
-      sqlite.textValue proposal.visitDate,
-      sqlite.intValue proposal.startMinute,
-      sqlite.intValue proposal.durationMinute,
-      sqlite.textValue proposal.note,
-      sqlite.textValue (status.key proposal.status),
-      sqlite.textValue createdAt
-    ]
+    ("insert into reservations (guest_name, phone, party_size, visit_date, start_minute, duration_minute, note, seat_key, status, created_at) select ?, ?, ?, ?, ?, ?, ?, ?, ?, ? where " + guardClause ())
+    (arrays.concat [
+      [
+        sqlite.textValue proposal.guestName,
+        sqlite.textValue proposal.phone,
+        sqlite.intValue proposal.partySize,
+        sqlite.textValue proposal.visitDate,
+        sqlite.intValue proposal.startMinute,
+        sqlite.intValue proposal.durationMinute,
+        sqlite.textValue proposal.note,
+        sqlite.textValue proposal.seat,
+        sqlite.textValue (status.key proposal.status),
+        sqlite.textValue createdAt
+      ],
+      guardValues proposal 0
+    ])
   ) |> effects.mapError (\error: sqlite.Error -> show error)
-  effects.succeed written.lastInsertRowId
+  effects.succeed (Written { changes: written.changes, id: written.lastInsertRowId })
 }
 
 pub effect fn update database: sqlite.Database -> id: Int -> proposal: booking.Proposal -> Int
   with sqlite: sqlite.Sqlite
   fails String = do {
   written <- sqlite.execute database (statement
-    "update reservations set guest_name = ?, phone = ?, party_size = ?, visit_date = ?, start_minute = ?, duration_minute = ?, note = ? where id = ?"
-    [
-      sqlite.textValue proposal.guestName,
-      sqlite.textValue proposal.phone,
-      sqlite.intValue proposal.partySize,
-      sqlite.textValue proposal.visitDate,
-      sqlite.intValue proposal.startMinute,
-      sqlite.intValue proposal.durationMinute,
-      sqlite.textValue proposal.note,
-      sqlite.intValue id
-    ]
+    ("update reservations set guest_name = ?, phone = ?, party_size = ?, visit_date = ?, start_minute = ?, duration_minute = ?, note = ?, seat_key = ? where id = ? and " + guardClause ())
+    (arrays.concat [
+      [
+        sqlite.textValue proposal.guestName,
+        sqlite.textValue proposal.phone,
+        sqlite.intValue proposal.partySize,
+        sqlite.textValue proposal.visitDate,
+        sqlite.intValue proposal.startMinute,
+        sqlite.intValue proposal.durationMinute,
+        sqlite.textValue proposal.note,
+        sqlite.textValue proposal.seat,
+        sqlite.intValue id
+      ],
+      guardValues proposal id
+    ])
   ) |> effects.mapError (\error: sqlite.Error -> show error)
   effects.succeed written.changes
 }

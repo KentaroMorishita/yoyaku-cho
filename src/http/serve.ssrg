@@ -16,12 +16,16 @@ import * as child from "std/child-process"
 import * as booking from "self/domain/booking"
 import * as codec from "self/domain/codec"
 import * as status from "self/domain/status"
+import * as time from "self/domain/time"
 import * as store from "self/db/store"
 import * as today from "self/http/today"
 import * as pages from "self/view/pages"
 
 type Route =
   | Home
+  | Board
+  | Print
+  | Export
   | CreateForm
   | Create
   | Detail Int
@@ -53,6 +57,9 @@ fn getRoute parts: Array<String> -> Route = {
   let second = part parts 1
   let third = part parts 2
   if count == 0 then Home
+  else if count == 1 && first == "today" then Board
+  else if count == 1 && first == "print" then Print
+  else if count == 1 && first == "export.csv" then Export
   else if count == 1 && first == "favicon.ico" then Icon
   else if count == 2 && first == "reservations" && second == "new" then CreateForm
   else if count == 2 && first == "reservations" then
@@ -196,7 +203,7 @@ effect fn missingPage today: String -> server.HttpServerResponse
 
 effect fn problemPage today: String -> row: booking.Reservation -> problem: String -> server.HttpServerResponse
   fails String = do {
-  body <- painted (pages.detail today row "" problem)
+  body <- painted (pages.detail today row "" problem [])
   effects.succeed (htmlResponse 422 body)
 }
 
@@ -233,12 +240,78 @@ effect fn saveCreate database: sqlite.Database -> request: server.HttpServerRequ
       }
       Right proposal -> do {
         stamp <- today.stamped ()
-        id <- store.insert database proposal stamp
-        effects.succeed (redirect ("/reservations/" + ints.format id + "?notice=created"))
+        written <- store.insert database proposal stamp
+        afterInsert database draft now written
       }
     }
   }
 }
+
+effect fn editorPage
+  today: String
+  -> mode: pages.Mode
+  -> draft: booking.Draft
+  -> errors: Array<booking.BookingError>
+  -> rows: Array<booking.Reservation>
+  -> server.HttpServerResponse
+  fails String = do {
+  body <- painted (pages.editor mode today draft errors rows)
+  effects.succeed (htmlResponse 422 body)
+}
+
+effect fn afterInsert
+  database: sqlite.Database
+  -> draft: booking.Draft
+  -> now: String
+  -> written: store.Written
+  -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite
+  fails String =
+  if written.changes == 0 then do {
+    fresh <- store.all database
+    match booking.validateCreate draft now 0 fresh {
+      Left errors -> editorPage now pages.Creating draft (booking.errorList (Left errors)) fresh
+      Right _ -> editorPage now pages.Creating draft [booking.Conflict] fresh
+    }
+  } else do {
+    _ <- store.ping database
+    let location = "/reservations/" + ints.format written.id + "?notice=created"
+    effects.succeed (redirect location)
+  }
+
+effect fn afterUpdate
+  database: sqlite.Database
+  -> draft: booking.Draft
+  -> now: String
+  -> id: Int
+  -> changes: Int
+  -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite
+  fails String =
+  if changes == 0 then do {
+    fresh <- store.all database
+    explainUpdate now draft id fresh
+  } else do {
+    _ <- store.ping database
+    let location = "/reservations/" + ints.format id + "?notice=updated"
+    effects.succeed (redirect location)
+  }
+
+effect fn explainUpdate
+  now: String
+  -> draft: booking.Draft
+  -> id: Int
+  -> fresh: Array<booking.Reservation>
+  -> server.HttpServerResponse
+  fails String =
+  match booking.findById id fresh {
+    Nothing -> missingPage now
+    Just current ->
+      match booking.validateUpdate draft current.status now id fresh {
+        Left errors -> editorPage now (pages.Revising id) draft (booking.errorList (Left errors)) fresh
+        Right _ -> editorPage now (pages.Revising id) draft [booking.Conflict] fresh
+      }
+  }
 
 effect fn showDetail database: sqlite.Database -> id: Int -> notice: String -> server.HttpServerResponse
   with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
@@ -248,7 +321,7 @@ effect fn showDetail database: sqlite.Database -> id: Int -> notice: String -> s
   match booking.findById id rows {
     Nothing -> missingPage now
     Just row -> do {
-      body <- painted (pages.detail now row notice "")
+      body <- painted (pages.detail now row notice "" (booking.visits row rows))
       effects.succeed (htmlResponse 200 body)
     }
   }
@@ -294,8 +367,7 @@ effect fn saveUpdate database: sqlite.Database -> id: Int -> request: server.Htt
           }
           Right proposal -> do {
             changes <- store.update database id proposal
-            if changes == 0 then missingPage now
-            else effects.succeed (redirect ("/reservations/" + ints.format id + "?notice=updated"))
+            afterUpdate database draft now id changes
           }
         }
     }
@@ -355,6 +427,51 @@ effect fn remove database: sqlite.Database -> id: Int -> server.HttpServerRespon
   changes <- store.remove database id
   if changes == 0 then missingPage now
   else effects.succeed (redirect "/?notice=deleted")
+}
+
+fn selected filters: codec.Filters -> rows: Array<booking.Reservation> -> Array<booking.Reservation> = {
+  let canonical = time.canonicalDate filters.date
+  let dateKey = match canonical {
+    Just iso -> iso
+    Nothing -> if filters.date == "" then "" else filters.date
+  }
+  booking.ordered filters.sort (booking.visible filters.q filters.status dateKey rows)
+}
+
+effect fn showBoard database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  let filters = filtersOf request
+  let focus = match time.canonicalDate filters.date {
+    Just iso -> iso
+    Nothing -> now
+  }
+  body <- painted (pages.board now focus rows)
+  effects.succeed (htmlResponse 200 body)
+}
+
+effect fn showSheet database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  body <- painted (pages.sheet now (filtersOf request) rows)
+  effects.succeed (htmlResponse 200 body)
+}
+
+effect fn exportCsv database: sqlite.Database -> request: server.HttpServerRequest -> server.HttpServerResponse
+  with sqlite: sqlite.Sqlite, process: process.Process, childProcesses: child.ChildProcesses
+  fails String = do {
+  now <- today.civilToday ()
+  rows <- store.all database
+  let file = "yoyaku-" + now + ".csv"
+  effects.succeed (server.textResponse 200 [
+    server.header "content-type" "text/csv; charset=utf-8",
+    server.header "content-disposition" ("attachment; filename=\"" + file + "\""),
+    server.header "x-content-type-options" "nosniff"
+  ] (booking.csv (selected (filtersOf request) rows)))
 }
 
 effect fn stylesheet -> server.HttpServerResponse
@@ -421,6 +538,18 @@ effect fn answer database: sqlite.Database -> request: server.HttpServerRequest 
     Home -> do {
       _ <- touch database
       showLedger database request
+    }
+    Board -> do {
+      _ <- touch database
+      showBoard database request
+    }
+    Print -> do {
+      _ <- touch database
+      showSheet database request
+    }
+    Export -> do {
+      _ <- touch database
+      exportCsv database request
     }
     CreateForm -> do {
       _ <- touch database
